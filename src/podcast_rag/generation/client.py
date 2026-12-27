@@ -217,6 +217,60 @@ class HttpChatTransport:
         return cast(dict[str, Any], decoded)
 
 
+def _diagnostic_value(value: Any) -> str:
+    if not isinstance(value, str):
+        return "missing"
+    normalized = " ".join(
+        "".join(character if character.isprintable() else " " for character in value).split()
+    )
+    return normalized[:80] or "empty"
+
+
+def _content_description(content: Any) -> str:
+    if content is None:
+        return "null"
+    if isinstance(content, list):
+        chunk_types: list[str] = []
+        for chunk in content[:20]:
+            chunk_type = chunk.get("type") if isinstance(chunk, dict) else None
+            if isinstance(chunk_type, str) and chunk_type in {"text", "thinking"}:
+                chunk_types.append(chunk_type)
+            else:
+                chunk_types.append("unknown")
+        suffix = ",..." if len(content) > 20 else ""
+        return f"list[{','.join(chunk_types)}{suffix}]"
+    if isinstance(content, str):
+        return "string"
+    if isinstance(content, dict):
+        return "object"
+    if isinstance(content, bool):
+        return "boolean"
+    if isinstance(content, (int, float)):
+        return "number"
+    return type(content).__name__
+
+
+def _extract_text(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, list):
+        return ""
+    parts: list[str] = []
+    for chunk in content:
+        if not isinstance(chunk, dict):
+            raise GenerationError("Model response content chunks must be objects")
+        chunk_type = chunk.get("type")
+        if chunk_type == "thinking":
+            continue
+        if chunk_type != "text":
+            continue
+        text = chunk.get("text")
+        if not isinstance(text, str):
+            raise GenerationError("Model response text chunk must contain a string text field")
+        parts.append(text)
+    return "".join(parts)
+
+
 class MistralApiClient:
     def __init__(
         self,
@@ -257,10 +311,24 @@ class MistralApiClient:
             max_bytes=self.max_response_bytes,
             api_key=self.api_key,
         )
-        try:
-            content = response["choices"][0]["message"]["content"]
-        except (KeyError, IndexError, TypeError) as exc:
-            raise GenerationError("Model response is missing choices[0].message.content") from exc
-        if not isinstance(content, str) or not content.strip():
-            raise GenerationError("Model response content must be a nonempty string")
-        return content
+        choices = response.get("choices")
+        if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+            raise GenerationError("Model response is missing choices[0].message.content")
+        choice = choices[0]
+        message = choice.get("message")
+        if not isinstance(message, dict) or "content" not in message:
+            raise GenerationError("Model response is missing choices[0].message.content")
+        content = message["content"]
+        finish_reason = choice.get("finish_reason")
+        text = _extract_text(content)
+        details = (
+            f"finish_reason={_diagnostic_value(finish_reason)}, "
+            f"content={_content_description(content)}"
+        )
+        if finish_reason == "length":
+            raise GenerationError(f"Model response reached the token limit ({details})")
+        if not text.strip():
+            raise GenerationError(
+                f"Model response content must be a nonempty string or text chunks ({details})"
+            )
+        return text

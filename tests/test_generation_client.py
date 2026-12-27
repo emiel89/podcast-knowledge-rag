@@ -124,6 +124,88 @@ def test_mistral_default_transport_enforces_host_and_https() -> None:
     assert client.transport.require_https is True
 
 
+def test_mistral_client_extracts_text_from_reasoning_chunks() -> None:
+    transport = FakeChatTransport(
+        {
+            "choices": [
+                {
+                    "finish_reason": "stop",
+                    "message": {
+                        "content": [
+                            {
+                                "type": "thinking",
+                                "thinking": [{"type": "text", "text": "private reasoning"}],
+                            },
+                            {"type": "text", "text": '{"ok":'},
+                            {"type": "text", "text": " true}"},
+                        ]
+                    },
+                }
+            ]
+        }
+    )
+    client = MistralApiClient(make_settings(), transport=transport)
+
+    assert client.generate("system", "user") == '{"ok": true}'
+
+
+def test_mistral_client_reports_thinking_only_content_without_leaking_it() -> None:
+    transport = FakeChatTransport(
+        {
+            "choices": [
+                {
+                    "finish_reason": "stop",
+                    "message": {"content": [{"type": "thinking", "thinking": "private reasoning"}]},
+                }
+            ]
+        }
+    )
+    client = MistralApiClient(make_settings(), transport=transport)
+
+    with pytest.raises(GenerationError) as caught:
+        client.generate("system", "user")
+
+    message = str(caught.value)
+    assert "content=list[thinking]" in message
+    assert "private reasoning" not in message
+
+
+def test_mistral_client_reports_token_limit_with_content_type() -> None:
+    transport = FakeChatTransport(
+        {
+            "choices": [
+                {"finish_reason": "length", "message": {"content": None}},
+            ]
+        }
+    )
+    client = MistralApiClient(make_settings(), transport=transport)
+
+    with pytest.raises(GenerationError) as caught:
+        client.generate("system", "user")
+
+    message = str(caught.value)
+    assert "token limit" in message
+    assert "finish_reason=length" in message
+    assert "content=null" in message
+
+
+def test_mistral_client_rejects_malformed_text_chunks() -> None:
+    transport = FakeChatTransport(
+        {
+            "choices": [
+                {
+                    "finish_reason": "stop",
+                    "message": {"content": [{"type": "text", "text": 42}]},
+                }
+            ]
+        }
+    )
+    client = MistralApiClient(make_settings(), transport=transport)
+
+    with pytest.raises(GenerationError, match="text chunk"):
+        client.generate("system", "user")
+
+
 def test_mistral_client_rejects_malformed_responses() -> None:
     for response in ({}, {"choices": [{"message": {"content": 42}}]}):
         client = MistralApiClient(
