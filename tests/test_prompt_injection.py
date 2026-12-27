@@ -11,6 +11,7 @@ def test_transcript_instructions_stay_out_of_system_prompt() -> None:
         episode,
         retrieved=[make_retrieved(chunk)],
         topics=None,
+        transcript_sha256=chunk.transcript_sha256,
     )
 
     assert malicious_text not in bundle.system

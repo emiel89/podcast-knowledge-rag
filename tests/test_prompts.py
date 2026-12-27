@@ -9,6 +9,7 @@ def test_prompts_enforce_strict_grounding_and_include_only_retrieved_context() -
         episode,
         retrieved=[make_retrieved(chunk)],
         topics=["retrieval"],
+        transcript_sha256=chunk.transcript_sha256,
     )
 
     assert "zero outside knowledge" in bundle.system.lower()
@@ -20,3 +21,5 @@ def test_prompts_enforce_strict_grounding_and_include_only_retrieved_context() -
     assert chunk.text in bundle.user
     assert "retrieval" in bundle.user
     assert episode.title in bundle.user
+    assert f"Transcript SHA-256: {chunk.transcript_sha256}" in bundle.user
+    assert "never invent identifiers or hashes" in bundle.user

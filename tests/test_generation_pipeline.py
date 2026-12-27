@@ -94,6 +94,7 @@ def test_generation_validates_exports_and_marks_episode(tmp_path: Path) -> None:
         assert result.guide == guide
         assert result.paths.json_path.exists()
         assert make_chunk().text in client.calls[0][1]
+        assert document.sha256 in client.calls[0][1]
         entry = ledger.get_entry(str(episode.feed_url), episode.guid)
         assert entry is not None and entry.status == "generated"
 

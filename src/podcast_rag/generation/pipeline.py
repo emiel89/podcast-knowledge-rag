@@ -104,7 +104,12 @@ def run_generation(
         raise GenerationError(f"Retrieval for generation failed: {exc}") from exc
 
     episode = stored.episode
-    bundle = build_prompts(episode, retrieved=retrieved, topics=topics)
+    bundle = build_prompts(
+        episode,
+        retrieved=retrieved,
+        topics=topics,
+        transcript_sha256=stored.document.sha256,
+    )
     user_prompt = bundle.user
     errors: list[str] = []
     last_error: Exception | None = None
