@@ -71,6 +71,21 @@ def test_mistral_client_builds_deterministic_json_request() -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    "model",
+    ["mistral-5-flash", "mistral-5-0-flash", "mistral-5-nano", "mistral-5-0-nano"],
+)
+def test_mistral_5_models_use_reasoning_compatible_temperature(model: str) -> None:
+    transport = successful_transport()
+    client = MistralApiClient(make_settings(model=model), transport=transport)
+
+    client.generate("system", "user")
+
+    payload = transport.calls[0]["payload"]
+    assert payload["temperature"] == 1.0
+    assert payload["top_p"] == 1
+
+
 def test_mistral_client_requires_model_and_api_key() -> None:
     with pytest.raises(GenerationError, match="PODCAST_RAG_MODEL"):
         MistralApiClient(Settings(), transport=successful_transport())

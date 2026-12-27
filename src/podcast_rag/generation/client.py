@@ -11,6 +11,12 @@ REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 MAX_REDIRECTS = 5
 MISTRAL_API_BASE_URL = "https://api.mistral.ai/v1"
 MISTRAL_API_HOST = "api.mistral.ai"
+REASONING_CONTROLLED_TEMPERATURE_MODELS = {
+    "mistral-5-flash",
+    "mistral-5-0-flash",
+    "mistral-5-nano",
+    "mistral-5-0-nano",
+}
 ERROR_DETAIL_FIELDS = ("message", "type", "param", "code")
 MAX_ERROR_FIELD_CHARS = 500
 MAX_ERROR_DETAILS_CHARS = 2_000
@@ -236,7 +242,7 @@ class MistralApiClient:
     def generate(self, system_prompt: str, user_prompt: str) -> str:
         payload: dict[str, Any] = {
             "model": self.model,
-            "temperature": 0,
+            "temperature": (1.0 if self.model in REASONING_CONTROLLED_TEMPERATURE_MODELS else 0),
             "top_p": 1,
             "response_format": {"type": "json_object"},
             "messages": [
