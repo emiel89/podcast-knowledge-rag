@@ -7,7 +7,7 @@ from pathlib import Path
 
 from podcast_rag.config import Settings
 from podcast_rag.errors import PodcastRagError
-from podcast_rag.generation.client import OpenAICompatibleClient
+from podcast_rag.generation.client import MistralApiClient
 from podcast_rag.generation.pipeline import run_generation
 from podcast_rag.indexing.embeddings import HashingEmbedder
 from podcast_rag.ingestion.ledger import Ledger
@@ -38,7 +38,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.embedding_dims is not None
             else settings.embedding_dimensions
         )
-        client = OpenAICompatibleClient(settings)
+        client = MistralApiClient(settings)
         with Ledger(args.db or settings.database_path) as ledger:
             result = run_generation(
                 ledger,

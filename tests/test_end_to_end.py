@@ -101,7 +101,7 @@ def test_complete_local_pipeline(
                 return guide.model_dump_json()
 
         monkeypatch.setattr(
-            "podcast_rag.generation.OpenAICompatibleClient",
+            "podcast_rag.generation.MistralApiClient",
             lambda settings: StaticClient(),
         )
         output_dir = tmp_path / "out"

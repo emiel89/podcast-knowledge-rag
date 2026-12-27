@@ -4,7 +4,7 @@ import pytest
 
 from podcast_rag.config import Settings
 from podcast_rag.errors import GenerationError, NetworkError
-from podcast_rag.generation.client import OpenAICompatibleClient
+from podcast_rag.generation.client import HttpChatTransport, MistralApiClient
 
 
 class FakeChatTransport:
@@ -35,20 +35,28 @@ class FakeChatTransport:
         return self.outcome
 
 
-def test_openai_compatible_client_builds_deterministic_json_request() -> None:
-    transport = FakeChatTransport({"choices": [{"message": {"content": '{"ok": true}'}}]})
-    settings = Settings(
-        api_base_url="https://models.example.com/v1",
-        model="test-model",
-        api_key="secret-value",
-        request_timeout_seconds=12.0,
-        max_response_bytes=4_096,
-    )
-    client = OpenAICompatibleClient(settings, transport=transport)
+def make_settings(**overrides: Any) -> Settings:
+    values: dict[str, Any] = {
+        "model": "test-model",
+        "api_key": "secret-value",
+        "request_timeout_seconds": 12.0,
+        "max_response_bytes": 4_096,
+    }
+    values.update(overrides)
+    return Settings(**values)
+
+
+def successful_transport() -> FakeChatTransport:
+    return FakeChatTransport({"choices": [{"message": {"content": '{"ok": true}'}}]})
+
+
+def test_mistral_client_builds_deterministic_json_request() -> None:
+    transport = successful_transport()
+    client = MistralApiClient(make_settings(), transport=transport)
 
     assert client.generate("system prompt", "user prompt") == '{"ok": true}'
     call = transport.calls[0]
-    assert call["url"] == "https://models.example.com/v1/chat/completions"
+    assert call["url"] == "https://api.mistral.ai/v1/chat/completions"
     assert call["timeout"] == 12.0
     assert call["max_bytes"] == 4_096
     assert call["api_key"] == "secret-value"
@@ -62,20 +70,57 @@ def test_openai_compatible_client_builds_deterministic_json_request() -> None:
     ]
 
 
-def test_openai_compatible_client_rejects_malformed_responses() -> None:
-    settings = Settings()
+def test_mistral_client_requires_model_and_api_key() -> None:
+    with pytest.raises(GenerationError, match="PODCAST_RAG_MODEL"):
+        MistralApiClient(Settings(), transport=successful_transport())
+
+    with pytest.raises(GenerationError, match="PODCAST_RAG_API_KEY"):
+        MistralApiClient(Settings(model="test-model"), transport=successful_transport())
+
+    with pytest.raises(GenerationError, match="PODCAST_RAG_API_KEY"):
+        MistralApiClient(
+            Settings(model="test-model", api_key=" "),
+            transport=successful_transport(),
+        )
+
+
+def test_mistral_endpoint_cannot_be_overridden() -> None:
+    settings = Settings.from_env(
+        {
+            "PODCAST_RAG_API_BASE": "http://localhost:8000/v1",
+            "PODCAST_RAG_MODEL": "test-model",
+            "PODCAST_RAG_API_KEY": "secret-value",
+        }
+    )
+    transport = successful_transport()
+    client = MistralApiClient(settings, transport=transport)
+
+    client.generate("system", "user")
+
+    assert transport.calls[0]["url"] == "https://api.mistral.ai/v1/chat/completions"
+
+
+def test_mistral_default_transport_enforces_host_and_https() -> None:
+    client = MistralApiClient(make_settings())
+
+    assert isinstance(client.transport, HttpChatTransport)
+    assert client.transport.allowed_host == "api.mistral.ai"
+    assert client.transport.require_https is True
+
+
+def test_mistral_client_rejects_malformed_responses() -> None:
     for response in ({}, {"choices": [{"message": {"content": 42}}]}):
-        client = OpenAICompatibleClient(
-            settings,
+        client = MistralApiClient(
+            make_settings(),
             transport=FakeChatTransport(response),
         )
         with pytest.raises(GenerationError):
             client.generate("system", "user")
 
 
-def test_openai_compatible_client_propagates_network_failures() -> None:
-    client = OpenAICompatibleClient(
-        Settings(),
+def test_mistral_client_propagates_network_failures() -> None:
+    client = MistralApiClient(
+        make_settings(),
         transport=FakeChatTransport(NetworkError("timeout")),
     )
 

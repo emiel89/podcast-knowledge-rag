@@ -9,6 +9,8 @@ from podcast_rag.ingestion.http import validate_url
 
 REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 MAX_REDIRECTS = 5
+MISTRAL_API_BASE_URL = "https://api.mistral.ai/v1"
+MISTRAL_API_HOST = "api.mistral.ai"
 
 
 class ChatTransport(Protocol):
@@ -29,6 +31,27 @@ def origin(url: str) -> tuple[str, str | None, int]:
     return parsed.scheme, parsed.hostname, parsed.port or default_port
 
 
+def validate_endpoint_url(
+    url: str,
+    *,
+    allowed_host: str | None,
+    require_https: bool,
+) -> None:
+    validate_url(url)
+    parsed = urlsplit(url)
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise NetworkError("Mistral API URL has an invalid port", retryable=False) from exc
+    if require_https and parsed.scheme != "https":
+        raise NetworkError("Mistral API requires HTTPS", retryable=False)
+    if allowed_host is not None and (parsed.hostname != allowed_host or port not in {None, 443}):
+        raise NetworkError(
+            f"Mistral API requests must use {allowed_host} on port 443",
+            retryable=False,
+        )
+
+
 def post_with_redirects(
     url: str,
     payload: dict[str, Any],
@@ -36,6 +59,8 @@ def post_with_redirects(
     timeout: float,
     max_bytes: int,
     api_key: str | None,
+    allowed_host: str | None = None,
+    require_https: bool = False,
 ) -> bytes:
     current_url = url
     method = "POST"
@@ -49,7 +74,11 @@ def post_with_redirects(
         headers["Authorization"] = f"Bearer {api_key}"
 
     for _ in range(MAX_REDIRECTS + 1):
-        validate_url(current_url)
+        validate_endpoint_url(
+            current_url,
+            allowed_host=allowed_host,
+            require_https=require_https,
+        )
         parsed = urlsplit(current_url)
         hostname = parsed.hostname
         if hostname is None:
@@ -79,7 +108,11 @@ def post_with_redirects(
                         retryable=False,
                     )
                 next_url = urljoin(current_url, location)
-                validate_url(next_url)
+                validate_endpoint_url(
+                    next_url,
+                    allowed_host=allowed_host,
+                    require_https=require_https,
+                )
                 if response.status == 303 or (response.status in {301, 302} and method == "POST"):
                     method = "GET"
                     body = None
@@ -111,6 +144,15 @@ def post_with_redirects(
 
 
 class HttpChatTransport:
+    def __init__(
+        self,
+        *,
+        allowed_host: str | None = None,
+        require_https: bool = False,
+    ) -> None:
+        self.allowed_host = allowed_host
+        self.require_https = require_https
+
     def post(
         self,
         url: str,
@@ -126,6 +168,8 @@ class HttpChatTransport:
             timeout=timeout,
             max_bytes=max_bytes,
             api_key=api_key,
+            allowed_host=self.allowed_host,
+            require_https=self.require_https,
         )
         try:
             decoded = json.loads(content)
@@ -136,19 +180,31 @@ class HttpChatTransport:
         return cast(dict[str, Any], decoded)
 
 
-class OpenAICompatibleClient:
+class MistralApiClient:
     def __init__(
         self,
         settings: Settings,
         *,
         transport: ChatTransport | None = None,
     ) -> None:
-        self.settings = settings
-        self.transport = transport or HttpChatTransport()
+        model = settings.model.strip()
+        if not model:
+            raise GenerationError("PODCAST_RAG_MODEL is required for Mistral API")
+        api_key = settings.api_key
+        if api_key is None or not api_key.strip():
+            raise GenerationError("PODCAST_RAG_API_KEY is required for Mistral API")
+        self.model = model
+        self.api_key = api_key
+        self.timeout_seconds = settings.request_timeout_seconds
+        self.max_response_bytes = settings.max_response_bytes
+        self.transport: ChatTransport = transport or HttpChatTransport(
+            allowed_host=MISTRAL_API_HOST,
+            require_https=True,
+        )
 
     def generate(self, system_prompt: str, user_prompt: str) -> str:
         payload: dict[str, Any] = {
-            "model": self.settings.model,
+            "model": self.model,
             "temperature": 0,
             "response_format": {"type": "json_object"},
             "messages": [
@@ -157,11 +213,11 @@ class OpenAICompatibleClient:
             ],
         }
         response = self.transport.post(
-            f"{self.settings.api_base_url.rstrip('/')}/chat/completions",
+            f"{MISTRAL_API_BASE_URL}/chat/completions",
             payload,
-            timeout=self.settings.request_timeout_seconds,
-            max_bytes=self.settings.max_response_bytes,
-            api_key=self.settings.api_key,
+            timeout=self.timeout_seconds,
+            max_bytes=self.max_response_bytes,
+            api_key=self.api_key,
         )
         try:
             content = response["choices"][0]["message"]["content"]

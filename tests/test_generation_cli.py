@@ -29,7 +29,7 @@ def test_generation_cli_success(
             return guide.model_dump_json()
 
     monkeypatch.setattr(
-        "podcast_rag.generation.OpenAICompatibleClient",
+        "podcast_rag.generation.MistralApiClient",
         lambda settings: StaticClient(),
     )
     output_dir = tmp_path / "out"
@@ -56,8 +56,11 @@ def test_generation_cli_success(
 
 def test_generation_cli_reports_unindexed_episode(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    monkeypatch.setenv("PODCAST_RAG_MODEL", "test-model")
+    monkeypatch.setenv("PODCAST_RAG_API_KEY", "secret-value")
     result = main(
         [
             "--db",
@@ -73,6 +76,29 @@ def test_generation_cli_reports_unindexed_episode(
 
     assert result == 2
     assert "generation failed" in capsys.readouterr().err
+
+
+def test_generation_cli_requires_mistral_credentials(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.delenv("PODCAST_RAG_MODEL", raising=False)
+    monkeypatch.delenv("PODCAST_RAG_API_KEY", raising=False)
+
+    result = main(
+        [
+            "--db",
+            str(tmp_path / "ledger.sqlite3"),
+            "--feed-url",
+            "https://example.com/feed.xml",
+            "--episode-guid",
+            "missing",
+        ]
+    )
+
+    assert result == 2
+    assert "PODCAST_RAG_MODEL" in capsys.readouterr().err
 
 
 def test_generation_cli_help(capsys: pytest.CaptureFixture[str]) -> None:

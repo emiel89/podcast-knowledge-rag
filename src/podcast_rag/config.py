@@ -28,8 +28,7 @@ def _float_env(env: Mapping[str, str], name: str, default: float) -> float:
 class Settings:
     database_path: Path = Path("podcast_rag.sqlite3")
     output_dir: Path = Path("exports")
-    api_base_url: str = "http://localhost:8000/v1"
-    model: str = "local-model"
+    model: str = ""
     api_key: str | None = field(default=None, repr=False)
     request_timeout_seconds: float = 30.0
     max_response_bytes: int = 20 * 1024 * 1024
@@ -65,8 +64,7 @@ class Settings:
         return cls(
             database_path=Path(values.get("PODCAST_RAG_DB", "podcast_rag.sqlite3")),
             output_dir=Path(values.get("PODCAST_RAG_OUTPUT", "exports")),
-            api_base_url=values.get("PODCAST_RAG_API_BASE", "http://localhost:8000/v1").rstrip("/"),
-            model=values.get("PODCAST_RAG_MODEL", "local-model"),
+            model=values.get("PODCAST_RAG_MODEL", ""),
             api_key=values.get("PODCAST_RAG_API_KEY") or None,
             request_timeout_seconds=_float_env(values, "PODCAST_RAG_TIMEOUT", 30.0),
             max_response_bytes=_integer_env(

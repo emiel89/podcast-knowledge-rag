@@ -29,6 +29,27 @@ class QuietHandler(BaseHTTPRequestHandler):
         return None
 
 
+def test_mistral_transport_rejects_other_hosts_and_insecure_schemes() -> None:
+    transport = HttpChatTransport(
+        allowed_host="api.mistral.ai",
+        require_https=True,
+    )
+
+    for url in (
+        "http://api.mistral.ai/v1/chat/completions",
+        "https://example.com/v1/chat/completions",
+        "https://api.mistral.ai:444/v1/chat/completions",
+    ):
+        with pytest.raises(NetworkError, match="Mistral API"):
+            transport.post(
+                url,
+                {},
+                timeout=1.0,
+                max_bytes=100,
+                api_key="secret-value",
+            )
+
+
 def test_post_transport_sends_json_and_enforces_response_limit() -> None:
     captured: dict[str, object] = {}
 

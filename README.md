@@ -8,7 +8,7 @@ The pipeline does not transcribe audio, use external summaries, or fill gaps fro
 
 - Python 3.12 or newer
 - [uv](https://docs.astral.sh/uv/)
-- An OpenAI-compatible chat-completions endpoint for generation
+- A Mistral API key and a Mistral model with JSON-mode support for generation
 
 Runtime dependencies are pinned in `pyproject.toml` and `uv.lock`. The default embedder is deterministic and local; it needs no model download or external embedding service.
 
@@ -43,12 +43,11 @@ uv run podcast-rag retrieval \
   --query "retrieval and citations"
 ```
 
-Configure the model endpoint through the environment, then generate and verify:
+Configure the required Mistral API credentials, then generate and verify. Generation is restricted to the fixed Mistral API endpoint; there is no local or generic OpenAI-compatible fallback.
 
 ```bash
-export PODCAST_RAG_API_BASE=http://localhost:8000/v1
-export PODCAST_RAG_MODEL=local-model
-export PODCAST_RAG_API_KEY=optional-secret
+export PODCAST_RAG_MODEL=mistral-large-latest
+export PODCAST_RAG_API_KEY=your-mistral-api-key
 
 uv run podcast-rag generation \
   --db podcast_rag.sqlite3 \
@@ -84,9 +83,8 @@ Generation writes four deterministic files per episode:
 |---|---|---|
 | `PODCAST_RAG_DB` | `podcast_rag.sqlite3` | SQLite ledger and index path |
 | `PODCAST_RAG_OUTPUT` | `exports` | Generated-file directory |
-| `PODCAST_RAG_API_BASE` | `http://localhost:8000/v1` | OpenAI-compatible base URL |
-| `PODCAST_RAG_API_KEY` | unset | Optional bearer token; hidden from settings repr |
-| `PODCAST_RAG_MODEL` | `local-model` | Chat model name |
+| `PODCAST_RAG_API_KEY` | required for generation | Mistral bearer token; hidden from settings repr |
+| `PODCAST_RAG_MODEL` | required for generation | Mistral model name with JSON-mode support |
 | `PODCAST_RAG_TIMEOUT` | `30` | HTTP timeout in seconds |
 | `PODCAST_RAG_MAX_RESPONSE_BYTES` | `20971520` | Maximum HTTP response size |
 | `PODCAST_RAG_HTTP_ATTEMPTS` | `3` | Maximum ingestion HTTP attempts |
@@ -96,6 +94,8 @@ Generation writes four deterministic files per episode:
 | `PODCAST_RAG_TOP_K` | `8` | Results per retrieval query, from 1 to 50 |
 | `PODCAST_RAG_EMBEDDING_DIMS` | `256` | Local vector dimensions |
 | `PODCAST_RAG_VECTOR_WEIGHT` | `0.5` | Vector weight; keyword weight is `1 - value` |
+
+The generation endpoint is fixed to `https://api.mistral.ai/v1/chat/completions`; `PODCAST_RAG_API_BASE` is not used. Missing model or API-key configuration fails before any network request. Offline stages do not require Mistral credentials.
 
 Use the same embedding dimensions for indexing, retrieval, and generation. Retrieval and verification open SQLite in read-only/query-only mode and do not create a missing database.
 
@@ -123,7 +123,7 @@ Invalid output receives targeted validation feedback for a bounded retry. Exhaus
 
 - Untrusted XML is parsed with `defusedxml`; DOCTYPE and ENTITY declarations are rejected.
 - HTTP(S) schemes are allowlisted, URL credentials are rejected, responses are size-bounded, and redirects are limited.
-- Model credentials are stripped on cross-origin redirects.
+- Generation is restricted to `api.mistral.ai` over HTTPS on port 443, including redirects; other hosts and insecure HTTP are rejected.
 - Transcript and model text is marked as untrusted data, never as system instructions.
 - SQL values and FTS queries are parameterized or tokenized; no shell, eval, pickle, or YAML deserialization is used.
 - Export filenames are sanitized and writes use temporary-file replacement.
@@ -142,7 +142,7 @@ uv export --locked --no-dev --no-editable --no-emit-project --no-hashes \
 uvx --from pip-audit==2.10.1 pip-audit --requirement /tmp/podcast-rag-requirements.txt
 ```
 
-Tests cover OPML/RSS/transcript parsing, malformed and active XML, HTTP failures and redirects, idempotency, transcript-version replacement, chunking, hybrid retrieval, read-only behavior, schema violations, fabricated citations, prompt injection, exports, and a complete loopback pipeline.
+Tests cover OPML/RSS/transcript parsing, malformed and active XML, HTTP failures and redirects, mandatory Mistral configuration and endpoint restrictions, idempotency, transcript-version replacement, chunking, hybrid retrieval, read-only behavior, schema violations, fabricated citations, prompt injection, exports, and a complete loopback pipeline.
 
 ## Current limits
 
