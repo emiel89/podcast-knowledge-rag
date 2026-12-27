@@ -142,6 +142,10 @@ uv export --locked --no-dev --no-editable --no-emit-project --no-hashes \
 uvx --from pip-audit==2.10.1 pip-audit --requirement /tmp/podcast-rag-requirements.txt
 ```
 
+## CI
+
+`.github/workflows/ci.yml` runs on every push and on pull requests targeting `main`. It uses read-only repository permissions, commit-SHA-pinned actions, setup-uv checksum verification, and locked dependencies. The workflow runs `pytest`, Ruff lint and formatting, strict mypy, and the package build. No Mistral credentials are required; tests use fake transports and loopback-only servers.
+
 Tests cover OPML/RSS/transcript parsing, malformed and active XML, HTTP failures and redirects, mandatory Mistral configuration and endpoint restrictions, idempotency, transcript-version replacement, chunking, hybrid retrieval, read-only behavior, schema violations, fabricated citations, prompt injection, exports, and a complete loopback pipeline.
 
 ## Current limits
