@@ -11,6 +11,31 @@ REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 MAX_REDIRECTS = 5
 MISTRAL_API_BASE_URL = "https://api.mistral.ai/v1"
 MISTRAL_API_HOST = "api.mistral.ai"
+ERROR_DETAIL_FIELDS = ("message", "type", "param", "code")
+MAX_ERROR_FIELD_CHARS = 500
+MAX_ERROR_DETAILS_CHARS = 2_000
+
+
+def _error_details(content: bytes) -> str:
+    try:
+        decoded: Any = json.loads(content)
+    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
+        return ""
+    if not isinstance(decoded, dict):
+        return ""
+    parts: list[str] = []
+    for field in ERROR_DETAIL_FIELDS:
+        value = decoded.get(field)
+        if not isinstance(value, (str, int, float)) or isinstance(value, bool):
+            continue
+        normalized = " ".join(
+            "".join(
+                character if character.isprintable() else " " for character in str(value)
+            ).split()
+        )
+        if normalized:
+            parts.append(f"{field}={normalized[:MAX_ERROR_FIELD_CHARS]}")
+    return "; ".join(parts)[:MAX_ERROR_DETAILS_CHARS]
 
 
 class ChatTransport(Protocol):
@@ -129,8 +154,14 @@ def post_with_redirects(
                     retryable=False,
                 )
             if response.status >= 400:
+                details = _error_details(content)
+                if api_key:
+                    details = details.replace(api_key, "[REDACTED]")
+                message = f"Model endpoint returned HTTP {response.status}"
+                if details:
+                    message = f"{message}: {details}"
                 raise NetworkError(
-                    f"Model endpoint returned HTTP {response.status}",
+                    message,
                     retryable=response.status == 429 or response.status >= 500,
                 )
             return content
@@ -206,6 +237,7 @@ class MistralApiClient:
         payload: dict[str, Any] = {
             "model": self.model,
             "temperature": 0,
+            "top_p": 1,
             "response_format": {"type": "json_object"},
             "messages": [
                 {"role": "system", "content": system_prompt},

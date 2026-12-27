@@ -87,6 +87,70 @@ def test_post_transport_sends_json_and_enforces_response_limit() -> None:
     assert captured["authorization"] == "Bearer secret-value"
 
 
+def test_post_transport_reports_only_sanitized_error_fields() -> None:
+    class Handler(QuietHandler):
+        def do_POST(self) -> None:
+            self.rfile.read(int(self.headers["Content-Length"]))
+            content = json.dumps(
+                {
+                    "message": "top_p must be 1 secret-value " + "x" * 5_000,
+                    "type": "invalid_request_greedy_sampling",
+                    "param": "top_p",
+                    "code": "3054",
+                    "debug": "secret-value",
+                }
+            ).encode()
+            self.send_response(400)
+            self.send_header("Content-Length", str(len(content)))
+            self.end_headers()
+            self.wfile.write(content)
+
+    with serve(Handler) as base_url:
+        with pytest.raises(NetworkError) as caught:
+            HttpChatTransport().post(
+                f"{base_url}/chat",
+                {"question": "grounded"},
+                timeout=2.0,
+                max_bytes=8_192,
+                api_key="secret-value",
+            )
+
+    message = str(caught.value)
+    assert message.startswith("Model endpoint returned HTTP 400:")
+    assert "message=top_p must be 1" in message
+    assert "type=invalid_request_greedy_sampling" in message
+    assert "param=top_p" in message
+    assert "code=3054" in message
+    assert "debug" not in message
+    assert "secret-value" not in message
+    assert len(message) < 2_100
+    assert caught.value.retryable is False
+
+
+def test_post_transport_does_not_expose_malformed_error_body() -> None:
+    class Handler(QuietHandler):
+        def do_POST(self) -> None:
+            self.rfile.read(int(self.headers["Content-Length"]))
+            content = b"raw secret-value\ndebug details"
+            self.send_response(400)
+            self.send_header("Content-Length", str(len(content)))
+            self.end_headers()
+            self.wfile.write(content)
+
+    with serve(Handler) as base_url:
+        with pytest.raises(NetworkError) as caught:
+            HttpChatTransport().post(
+                f"{base_url}/chat",
+                {"question": "grounded"},
+                timeout=2.0,
+                max_bytes=1_024,
+                api_key="secret-value",
+            )
+
+    assert str(caught.value) == "Model endpoint returned HTTP 400"
+    assert caught.value.retryable is False
+
+
 def test_post_redirect_strips_credentials_on_cross_origin_redirect() -> None:
     captured: dict[str, object] = {}
 
