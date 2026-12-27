@@ -23,12 +23,14 @@ class IndexStore:
         connection: sqlite3.Connection,
         *,
         dimensions: int | None = None,
+        initialize: bool = True,
     ) -> None:
         if dimensions is not None and dimensions <= 0:
             raise ValueError("dimensions must be positive")
         self.connection = connection
         self.dimensions = dimensions
-        self._initialize_schema()
+        if initialize:
+            self._initialize_schema()
 
     def _initialize_schema(self) -> None:
         with self.connection:

@@ -37,13 +37,20 @@ class StoredTranscript:
 
 
 class Ledger:
-    def __init__(self, database_path: Path) -> None:
-        database_path.parent.mkdir(parents=True, exist_ok=True)
-        self.connection = sqlite3.connect(str(database_path))
+    def __init__(self, database_path: Path, *, readonly: bool = False) -> None:
+        if readonly:
+            database_uri = f"{database_path.resolve().as_uri()}?mode=ro"
+            self.connection = sqlite3.connect(database_uri, uri=True)
+        else:
+            database_path.parent.mkdir(parents=True, exist_ok=True)
+            self.connection = sqlite3.connect(str(database_path))
         self.connection.row_factory = sqlite3.Row
         self.connection.execute("PRAGMA foreign_keys = ON")
-        self.connection.execute("PRAGMA journal_mode = WAL")
-        self._initialize_schema()
+        if readonly:
+            self.connection.execute("PRAGMA query_only = ON")
+        else:
+            self.connection.execute("PRAGMA journal_mode = WAL")
+            self._initialize_schema()
 
     def _initialize_schema(self) -> None:
         with self.connection:

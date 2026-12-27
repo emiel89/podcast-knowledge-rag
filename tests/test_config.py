@@ -18,8 +18,8 @@ def test_settings_defaults_do_not_require_environment() -> None:
 def test_settings_read_custom_environment() -> None:
     settings = Settings.from_env(
         {
-            "PODCAST_RAG_DB": "/tmp/ledger.sqlite3",
-            "PODCAST_RAG_OUTPUT": "/tmp/out",
+            "PODCAST_RAG_DB": "/home/user/ledger.sqlite3",
+            "PODCAST_RAG_OUTPUT": "/home/user/out",
             "PODCAST_RAG_API_BASE": "https://models.example.com/v1/",
             "PODCAST_RAG_API_KEY": "secret-value",
             "PODCAST_RAG_MODEL": "test-model",
@@ -28,8 +28,8 @@ def test_settings_read_custom_environment() -> None:
         }
     )
 
-    assert settings.database_path == Path("/tmp/ledger.sqlite3")
-    assert settings.output_dir == Path("/tmp/out")
+    assert settings.database_path == Path("/home/user/ledger.sqlite3")
+    assert settings.output_dir == Path("/home/user/out")
     assert settings.model == "test-model"
     assert settings.retrieval_top_k == 4
     assert settings.vector_weight == 0.25

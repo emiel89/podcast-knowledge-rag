@@ -1,6 +1,9 @@
 import re
 import xml.etree.ElementTree as ET
 
+from defusedxml import ElementTree as DET
+from defusedxml.common import DefusedXmlException
+
 from podcast_rag.errors import InputFormatError
 
 ACTIVE_XML_PATTERN = re.compile(rb"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
@@ -12,8 +15,8 @@ def parse_xml(data: bytes, *, max_bytes: int = 5_000_000) -> ET.Element:
     if ACTIVE_XML_PATTERN.search(data):
         raise InputFormatError("DOCTYPE and ENTITY declarations are not allowed")
     try:
-        return ET.fromstring(data)
-    except ET.ParseError as exc:
+        return DET.fromstring(data)
+    except (ET.ParseError, DefusedXmlException) as exc:
         raise InputFormatError(f"Invalid XML: {exc}") from exc
 
 

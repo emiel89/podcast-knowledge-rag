@@ -1,2 +1,151 @@
 # podcast-knowledge-rag
-Import podcast rss from opml, get transcripts, create summaries flashcards and quizzes from transcripts. 
+
+A local-first Python pipeline that turns existing podcast transcripts into strictly grounded study materials. It discovers feeds through OPML, stores episode state in SQLite, builds hybrid keyword/vector indexes, and generates summaries, host-specific framing, flashcards, and quizzes with mandatory transcript citations.
+
+The pipeline does not transcribe audio, use external summaries, or fill gaps from model pretraining. Episodes without a supported existing transcript are logged and skipped.
+
+## Requirements
+
+- Python 3.12 or newer
+- [uv](https://docs.astral.sh/uv/)
+- An OpenAI-compatible chat-completions endpoint for generation
+
+Runtime dependencies are pinned in `pyproject.toml` and `uv.lock`. The default embedder is deterministic and local; it needs no model download or external embedding service.
+
+## Install
+
+```bash
+uv sync
+```
+
+For development and verification:
+
+```bash
+uv sync --extra dev
+```
+
+## Quickstart
+
+Run each stage explicitly. Ingestion and generation make network requests only when the user invokes those commands.
+
+```bash
+uv run podcast-rag ingestion --opml feeds.opml --db podcast_rag.sqlite3
+uv run podcast-rag indexing --db podcast_rag.sqlite3
+```
+
+Inspect ranked context before generation:
+
+```bash
+uv run podcast-rag retrieval \
+  --db podcast_rag.sqlite3 \
+  --feed-url https://example.com/feed.xml \
+  --episode-guid episode-1 \
+  --query "retrieval and citations"
+```
+
+Configure the model endpoint through the environment, then generate and verify:
+
+```bash
+export PODCAST_RAG_API_BASE=http://localhost:8000/v1
+export PODCAST_RAG_MODEL=local-model
+export PODCAST_RAG_API_KEY=optional-secret
+
+uv run podcast-rag generation \
+  --db podcast_rag.sqlite3 \
+  --feed-url https://example.com/feed.xml \
+  --episode-guid episode-1 \
+  --output-dir exports
+
+uv run podcast-rag verification \
+  --db podcast_rag.sqlite3 \
+  --guide exports/EPISODE.json
+```
+
+Every stage also runs independently:
+
+```bash
+uv run python -m podcast_rag.ingestion --help
+uv run python -m podcast_rag.indexing --help
+uv run python -m podcast_rag.retrieval --help
+uv run python -m podcast_rag.generation --help
+uv run python -m podcast_rag.verification --help
+```
+
+Generation writes four deterministic files per episode:
+
+- Structured JSON validated by strict Pydantic models.
+- A Markdown summary, concept guide, host-framing guide, and quiz.
+- Obsidian-compatible flashcard Markdown.
+- Anki-compatible TSV flashcards, including cloze cards.
+
+## Configuration
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `PODCAST_RAG_DB` | `podcast_rag.sqlite3` | SQLite ledger and index path |
+| `PODCAST_RAG_OUTPUT` | `exports` | Generated-file directory |
+| `PODCAST_RAG_API_BASE` | `http://localhost:8000/v1` | OpenAI-compatible base URL |
+| `PODCAST_RAG_API_KEY` | unset | Optional bearer token; hidden from settings repr |
+| `PODCAST_RAG_MODEL` | `local-model` | Chat model name |
+| `PODCAST_RAG_TIMEOUT` | `30` | HTTP timeout in seconds |
+| `PODCAST_RAG_MAX_RESPONSE_BYTES` | `20971520` | Maximum HTTP response size |
+| `PODCAST_RAG_HTTP_ATTEMPTS` | `3` | Maximum ingestion HTTP attempts |
+| `PODCAST_RAG_GENERATION_ATTEMPTS` | `2` | Maximum schema/grounding attempts |
+| `PODCAST_RAG_CHUNK_CHARS` | `1200` | Maximum chunk characters |
+| `PODCAST_RAG_CHUNK_OVERLAP` | `200` | Overlap for long speaker turns |
+| `PODCAST_RAG_TOP_K` | `8` | Results per retrieval query, from 1 to 50 |
+| `PODCAST_RAG_EMBEDDING_DIMS` | `256` | Local vector dimensions |
+| `PODCAST_RAG_VECTOR_WEIGHT` | `0.5` | Vector weight; keyword weight is `1 - value` |
+
+Use the same embedding dimensions for indexing, retrieval, and generation. Retrieval and verification open SQLite in read-only/query-only mode and do not create a missing database.
+
+## Grounding contract
+
+Every factual claim, concept explanation, host framing, flashcard answer, and quiz answer key must end with an inline citation:
+
+```text
+[chunk_id | HH:MM:SS]
+```
+
+The deterministic post-generation gate checks:
+
+- Strict Pydantic schema and cross-field consistency.
+- Episode identity, feed, title, and current transcript SHA-256.
+- Chunk membership in the retrieved context for that episode/version.
+- Citation timestamp ranges and inline-tag/metadata agreement.
+- Exact supporting quotes within the cited chunk.
+- Host names in host-specific framing.
+- Nonempty grounded content or an explicit abstention.
+
+Invalid output receives targeted validation feedback for a bounded retry. Exhausted retries fail loudly and no study files are exported. Unsupported topics use `[NOT IN TRANSCRIPT]`; contradictory host or guest positions remain separately cited.
+
+## Security and efficiency controls
+
+- Untrusted XML is parsed with `defusedxml`; DOCTYPE and ENTITY declarations are rejected.
+- HTTP(S) schemes are allowlisted, URL credentials are rejected, responses are size-bounded, and redirects are limited.
+- Model credentials are stripped on cross-origin redirects.
+- Transcript and model text is marked as untrusted data, never as system instructions.
+- SQL values and FTS queries are parameterized or tokenized; no shell, eval, pickle, or YAML deserialization is used.
+- Export filenames are sanitized and writes use temporary-file replacement.
+- Retrieval and verification are read-only. Indexing and export occur only through explicit commands.
+- Database inserts are batched, and citation validation caches normalized chunk text.
+
+## Verification
+
+```bash
+uv run --extra dev pytest
+uv run --extra dev ruff check src tests
+uv run --extra dev ruff format --check src tests
+uv run --extra dev mypy
+uv export --locked --no-dev --no-editable --no-emit-project --no-hashes \
+  --format requirements-txt --output-file /tmp/podcast-rag-requirements.txt
+uvx --from pip-audit==2.10.1 pip-audit --requirement /tmp/podcast-rag-requirements.txt
+```
+
+Tests cover OPML/RSS/transcript parsing, malformed and active XML, HTTP failures and redirects, idempotency, transcript-version replacement, chunking, hybrid retrieval, read-only behavior, schema violations, fabricated citations, prompt injection, exports, and a complete loopback pipeline.
+
+## Current limits
+
+- Only existing SRT, VTT, JSON, and TXT transcripts are ingested; audio transcription is intentionally out of scope.
+- The default local hashing vectors are deterministic lexical features, not semantic neural embeddings. The `Embedder` protocol allows a replacement without changing storage or retrieval interfaces.
+- `top_k` bounds retrieved context. Large episodes may require topic-specific generation or a larger value; unsupported context must produce abstentions rather than outside knowledge.

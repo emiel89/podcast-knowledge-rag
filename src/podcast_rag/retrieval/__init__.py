@@ -45,8 +45,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "top_k": args.top_k if args.top_k is not None else settings.retrieval_top_k,
             }
         )
-        with Ledger(args.db or settings.database_path) as ledger:
-            store = IndexStore(ledger.connection, dimensions=dimensions)
+        with Ledger(args.db or settings.database_path, readonly=True) as ledger:
+            store = IndexStore(
+                ledger.connection,
+                dimensions=dimensions,
+                initialize=False,
+            )
             retriever = HybridRetriever(
                 store,
                 embedder,

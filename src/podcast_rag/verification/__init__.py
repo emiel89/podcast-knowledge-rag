@@ -25,7 +25,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         settings = Settings.from_env()
-        with Ledger(args.db or settings.database_path) as ledger:
+        with Ledger(args.db or settings.database_path, readonly=True) as ledger:
             guide = verify_study_guide(ledger, args.guide)
     except (OSError, PodcastRagError, ValueError, sqlite3.Error) as exc:
         print(f"verification failed: {exc}", file=sys.stderr)

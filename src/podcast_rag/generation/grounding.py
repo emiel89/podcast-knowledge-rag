@@ -78,6 +78,7 @@ def validate_guide_grounding(
     if not has_content and not guide.abstentions:
         raise GroundingError("Study guide is empty and contains no abstention")
 
+    normalized_context: dict[str, str] = {}
     for location, text, citations in cited_items(guide):
         if "[NOT IN TRANSCRIPT]" in text:
             raise GroundingError(f"{location} uses the abstention marker inside a claim")
@@ -95,7 +96,11 @@ def validate_guide_grounding(
                 raise GroundingError(
                     f"{location} citation timestamp is outside chunk {source_chunk.chunk_id}"
                 )
-            if normalized_space(citation.quote) not in normalized_space(source_chunk.text):
+            chunk_text = normalized_context.get(citation.chunk_id)
+            if chunk_text is None:
+                chunk_text = normalized_space(source_chunk.text)
+                normalized_context[citation.chunk_id] = chunk_text
+            if normalized_space(citation.quote) not in chunk_text:
                 raise GroundingError(
                     f"{location} citation quote is not present in chunk {source_chunk.chunk_id}"
                 )

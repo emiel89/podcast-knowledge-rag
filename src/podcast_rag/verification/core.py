@@ -20,7 +20,7 @@ def verify_study_guide(ledger: Ledger, guide_path: Path) -> EpisodeStudyGuide:
     if stored.document.sha256 != guide.transcript_sha256:
         raise GroundingError("Study guide transcript hash is stale")
 
-    store = IndexStore(ledger.connection)
+    store = IndexStore(ledger.connection, initialize=False)
     current_chunks = store.current_chunks(feed_url, guide.episode_guid)
     retrieved = [
         RetrievedChunk(

@@ -43,17 +43,15 @@ class HttpTransport(Protocol):
 class UrllibTransport:
     def __init__(self) -> None:
         self._opener: OpenerDirector = build_opener(SafeRedirectHandler())
+        self._opener.addheaders = [
+            ("Accept", "application/xml, text/xml, text/plain, application/json, */*"),
+            ("User-Agent", "podcast-knowledge-rag/0.1"),
+        ]
 
     def get(self, url: str, *, timeout: float, max_bytes: int) -> bytes:
-        request = Request(
-            url,
-            headers={
-                "Accept": "application/xml, text/xml, text/plain, application/json, */*",
-                "User-Agent": "podcast-knowledge-rag/0.1",
-            },
-        )
+        validate_url(url)
         try:
-            with self._opener.open(request, timeout=timeout) as response:
+            with self._opener.open(url, timeout=timeout) as response:
                 content = cast(bytes, response.read(max_bytes + 1))
                 if len(content) > max_bytes:
                     raise NetworkError(

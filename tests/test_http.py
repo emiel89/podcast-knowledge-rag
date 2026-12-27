@@ -1,7 +1,7 @@
 import pytest
 
 from podcast_rag.errors import NetworkError
-from podcast_rag.ingestion.http import HttpClient
+from podcast_rag.ingestion.http import HttpClient, UrllibTransport
 
 
 class FakeTransport:
@@ -70,3 +70,15 @@ def test_http_client_rejects_unsafe_urls_before_fetching() -> None:
             client.get(url)
 
     assert transport.calls == []
+
+
+def test_concrete_transport_validates_url_before_opening_connection() -> None:
+    class ExplodingOpener:
+        def open(self, request: object, *, timeout: float) -> None:
+            raise AssertionError("Connection should not be opened")
+
+    transport = UrllibTransport()
+    transport._opener = ExplodingOpener()
+
+    with pytest.raises(NetworkError, match="URL"):
+        transport.get("file:///etc/passwd", timeout=1.0, max_bytes=100)
