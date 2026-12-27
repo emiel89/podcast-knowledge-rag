@@ -1,0 +1,8 @@
+WEBVTT
+
+cue-1
+00:00.000 --> 00:02.000
+<v Alice>Hello from VTT.</v>
+
+00:02.000 --> 00:04.500 align:start
+Bob: Second cue &amp; more.

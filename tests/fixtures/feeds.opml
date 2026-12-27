@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<opml version="2.0">
+  <body>
+    <outline text="Technology">
+      <outline type="rss" text="Example Feed" xmlUrl="https://example.com/feed.xml" />
+    </outline>
+    <outline type="rss" text="Duplicate" xmlUrl="https://example.com/feed.xml" />
+    <outline type="rss" text="Second Feed" xmlUrl="https://example.com/second.xml" />
+  </body>
+</opml>
