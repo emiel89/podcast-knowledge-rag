@@ -18,8 +18,13 @@ class StoredChunk:
 
 
 class IndexStore:
-    def __init__(self, connection: sqlite3.Connection, *, dimensions: int) -> None:
-        if dimensions <= 0:
+    def __init__(
+        self,
+        connection: sqlite3.Connection,
+        *,
+        dimensions: int | None = None,
+    ) -> None:
+        if dimensions is not None and dimensions <= 0:
             raise ValueError("dimensions must be positive")
         self.connection = connection
         self.dimensions = dimensions
@@ -70,14 +75,17 @@ class IndexStore:
             for chunk in chunks
         ):
             raise ValueError("All chunks must belong to the same episode and transcript")
-        if embedder.dimensions != self.dimensions:
+        dimensions = self.dimensions
+        if dimensions is None:
+            raise ValueError("Index store has no embedding dimensions")
+        if embedder.dimensions != dimensions:
             raise ValueError("Embedder dimensions do not match the index")
 
         embeddings = embedder.embed([chunk.text for chunk in chunks])
         if len(embeddings) != len(chunks):
             raise ValueError("Embedder returned the wrong number of vectors")
         for vector in embeddings:
-            if len(vector) != self.dimensions or not all(math.isfinite(value) for value in vector):
+            if len(vector) != dimensions or not all(math.isfinite(value) for value in vector):
                 raise ValueError("Embedder returned an invalid vector")
 
         with self.connection:
