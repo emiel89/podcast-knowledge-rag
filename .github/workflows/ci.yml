@@ -21,6 +21,7 @@ jobs:
         with:
           version: "0.13.13"
           python-version: "3.12"
+          checksum: "f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9"
           require-checksums: "true"
       - run: uv sync --locked --extra dev
       - run: uv run --locked --extra dev pytest
