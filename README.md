@@ -77,6 +77,35 @@ Generation writes four deterministic files per episode:
 - Obsidian-compatible flashcard Markdown.
 - Anki-compatible TSV flashcards, including cloze cards.
 
+## Local Mistral smoke test
+
+Run this command yourself on your laptop from the repository root after checking out PR #1 and running `uv sync --extra dev`. The agent sandbox cannot see your laptop's environment. The output directory must be empty. The command makes exactly one paid API call with `--max-attempts 1`; larger `--segments` values increase token usage and cost. Check your Mistral Console for exact usage and billing.
+
+Bash on Linux or macOS:
+
+```bash
+read -rsp "Mistral API key: " PODCAST_RAG_API_KEY; echo
+export PODCAST_RAG_API_KEY
+export PODCAST_RAG_MODEL=mistral-5-flash
+uv run podcast-rag-mistral-smoke \
+  --output-dir ./mistral-smoke-output \
+  --segments 24 \
+  --yes
+unset PODCAST_RAG_API_KEY
+```
+
+PowerShell:
+
+```powershell
+$env:PODCAST_RAG_MODEL = "mistral-5-flash"
+$secureKey = Read-Host "Mistral API key" -AsSecureString
+$env:PODCAST_RAG_API_KEY = [Net.NetworkCredential]::new('', $secureKey).Password
+uv run podcast-rag-mistral-smoke --output-dir ./mistral-smoke-output --segments 24 --yes
+Remove-Item Env:PODCAST_RAG_API_KEY
+```
+
+The key lasts only for the current terminal session. Do not put it in the repository, an `.env` file, the PR, logs, or chat. The command prints only the model, fixture counts, output paths, and verification results, and redacts the key from error messages. Tests use a fake client and never make a live API call.
+
 ## Configuration
 
 | Variable | Default | Purpose |

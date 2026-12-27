@@ -23,6 +23,7 @@ dev = [
 
 [project.scripts]
 podcast-rag = "podcast_rag.cli:main"
+podcast-rag-mistral-smoke = "podcast_rag.smoke:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/podcast_rag"]
