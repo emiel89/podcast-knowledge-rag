@@ -50,6 +50,24 @@ class QualityScores(StrictModel):
     active_recall: int = Field(ge=0, le=5)
 
 
+class GeneratedRegionCoverage(StrictModel):
+    region: Region
+    expected_fact_ids: list[str]
+    covered_fact_ids: list[str]
+    missing_fact_ids: list[str]
+    coverage_pct: float = Field(ge=0, le=100)
+
+
+class GeneratedGuideMetrics(StrictModel):
+    multiple_choice_quiz_items: int = Field(ge=0)
+    short_answer_quiz_items: int = Field(ge=0)
+    qa_flashcards: int = Field(ge=0)
+    cloze_flashcards: int = Field(ge=0)
+    total_citation_references: int = Field(ge=0)
+    unique_cited_chunks: int = Field(ge=0)
+    mean_concept_quote_token_overlap: float = Field(ge=0, le=1)
+
+
 class EvaluationReport(StrictModel):
     episode_guid: str = Field(min_length=1)
     transcript_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
@@ -80,3 +98,10 @@ class EvaluationReport(StrictModel):
     actual_usage: UsageReport | None = None
     validation_status: Literal["not_run", "passed", "failed"] = "not_run"
     quality_scores: QualityScores | None = None
+    generated_covered_fact_ids: list[str] | None = None
+    generated_missing_fact_ids: list[str] | None = None
+    generated_regions: list[GeneratedRegionCoverage] | None = None
+    generated_metrics: GeneratedGuideMetrics | None = None
+    covered_abstention_topics: list[str] | None = None
+    missing_abstention_topics: list[str] | None = None
+    validation_errors: list[str] = Field(default_factory=list)

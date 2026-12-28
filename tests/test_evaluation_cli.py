@@ -4,6 +4,9 @@ from pathlib import Path
 import pytest
 
 from podcast_rag.evaluation import main
+from podcast_rag.evaluation.fixture import build_evaluation_fixture
+from podcast_rag.generation.prompts import build_prompts
+from tests.test_generated_evaluation import make_generated_guide
 
 
 def test_evaluation_cli_writes_offline_report_without_credentials(
@@ -25,9 +28,50 @@ def test_evaluation_cli_writes_offline_report_without_credentials(
     assert len(payload["expected_fact_ids"]) == 12
     assert payload["missing_fact_ids"] == []
     assert payload["actual_usage"] is None
+    fixture = build_evaluation_fixture(12)
+    bundle = build_prompts(
+        fixture.episode,
+        retrieved=[],
+        topics=None,
+        transcript_sha256=fixture.document.sha256,
+        expected_abstention_topics=fixture.abstention_topics,
+    )
+    assert payload["fixed_prompt_characters"] == len(bundle.system) + len(bundle.user)
     report_path = output_dir / "evaluation-report.json"
     assert report_path.exists()
     assert json.loads(report_path.read_text()) == payload
+
+
+def test_evaluation_cli_evaluates_generated_guide(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    fixture = build_evaluation_fixture(12)
+    guide_path = tmp_path / "guide.json"
+    guide_path.write_text(make_generated_guide(fixture).model_dump_json())
+    output_dir = tmp_path / "report"
+
+    result = main(
+        [
+            "--segments",
+            "12",
+            "--output-dir",
+            str(output_dir),
+            "--guide",
+            str(guide_path),
+        ]
+    )
+
+    assert result == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["validation_status"] == "passed"
+    assert payload["generated_missing_fact_ids"] == []
+    assert payload["missing_abstention_topics"] == []
+    assert payload["generated_metrics"]["multiple_choice_quiz_items"] == 3
+    assert payload["generated_metrics"]["short_answer_quiz_items"] == 3
+    assert payload["generated_metrics"]["qa_flashcards"] == 1
+    assert payload["generated_metrics"]["cloze_flashcards"] == 1
+    assert json.loads((output_dir / "evaluation-report.json").read_text()) == payload
 
 
 def test_evaluation_cli_overflow_writes_report_before_any_client(

@@ -4,8 +4,10 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from podcast_rag.contracts import EpisodeStudyGuide
 from podcast_rag.errors import PodcastRagError
 from podcast_rag.evaluation.fixture import DEFAULT_SEGMENTS, build_evaluation_fixture
+from podcast_rag.evaluation.generated import evaluate_generated_guide
 from podcast_rag.evaluation.report import build_evaluation_report
 from podcast_rag.generation.context import ContextBudget
 from podcast_rag.generation.map_reduce import MapReduceBudget
@@ -29,6 +31,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--segments", type=int, default=DEFAULT_SEGMENTS)
     parser.add_argument("--output-dir", required=True, type=Path)
+    parser.add_argument("--guide", type=Path)
     parser.add_argument("--max-context-chars", type=int, default=120_000)
     parser.add_argument("--max-output-tokens", type=int, default=16_000)
     parser.add_argument("--timeout-seconds", type=float, default=300)
@@ -46,6 +49,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
+        if args.map_reduce and args.guide is not None:
+            raise ValueError("--guide cannot be combined with --map-reduce")
         if args.output_dir.exists() and any(args.output_dir.iterdir()):
             raise ValueError("output_dir must be empty")
         args.output_dir.mkdir(parents=True, exist_ok=True)
@@ -109,6 +114,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 episode_guid=fixture.episode.guid,
                 topics=None,
                 max_context_chars=budget.max_context_chars,
+                expected_abstention_topics=fixture.abstention_topics,
             )
             chunks = store.current_chunk_metadata(
                 str(fixture.episode.feed_url),
@@ -124,6 +130,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             input_cost_per_million_usd=args.input_cost_per_million,
             output_cost_per_million_usd=args.output_cost_per_million,
         )
+        if args.guide is not None:
+            with args.guide.open("rb") as handle:
+                content = handle.read(20_000_001)
+            if len(content) > 20_000_000:
+                raise ValueError("Study guide exceeds the 20,000,000-byte limit")
+            guide = EpisodeStudyGuide.model_validate_json(content)
+            report = evaluate_generated_guide(
+                report,
+                fixture=fixture,
+                chunks=chunks,
+                guide=guide,
+            )
         serialized = report.model_dump_json(indent=2)
         (args.output_dir / "evaluation-report.json").write_text(
             serialized + "\n",
@@ -139,6 +157,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             "CONTEXT_BUDGET_EXCEEDED: "
             f"required {report.total_prompt_characters} characters, "
             f"budget {budget.max_context_chars}",
+            file=sys.stderr,
+        )
+        return 2
+    if report.validation_status == "failed":
+        print(
+            "Generated guide evaluation failed; see validation_errors",
             file=sys.stderr,
         )
         return 2
