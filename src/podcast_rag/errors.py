@@ -22,3 +22,7 @@ class GenerationError(PodcastRagError):
 
 class ContextBudgetError(PodcastRagError):
     pass
+
+
+class MapReduceBudgetError(PodcastRagError):
+    pass

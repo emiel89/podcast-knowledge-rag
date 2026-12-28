@@ -8,7 +8,13 @@ from podcast_rag.errors import PodcastRagError
 from podcast_rag.evaluation.fixture import DEFAULT_SEGMENTS, build_evaluation_fixture
 from podcast_rag.evaluation.report import build_evaluation_report
 from podcast_rag.generation.context import ContextBudget
-from podcast_rag.generation.pipeline import collect_context, plan_full_context
+from podcast_rag.generation.map_reduce import MapReduceBudget
+from podcast_rag.generation.pipeline import (
+    collect_context,
+    plan_full_context,
+    plan_map_reduce_for_transcript,
+)
+from podcast_rag.indexing.chunking import chunk_transcript
 from podcast_rag.indexing.embeddings import HashingEmbedder
 from podcast_rag.indexing.pipeline import run_indexing
 from podcast_rag.indexing.store import IndexStore
@@ -31,6 +37,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--model", default="mistral-5-flash")
     parser.add_argument("--input-cost-per-million", type=float, default=0.21)
     parser.add_argument("--output-cost-per-million", type=float, default=0.60)
+    parser.add_argument("--map-reduce", action="store_true")
+    parser.add_argument("--max-calls", type=int, default=8)
+    parser.add_argument("--max-total-cost", type=float, default=1.0)
     return parser
 
 
@@ -47,6 +56,39 @@ def main(argv: Sequence[str] | None = None) -> int:
             max_attempts=args.max_attempts,
         )
         fixture = build_evaluation_fixture(args.segments)
+        if args.map_reduce:
+            map_budget = MapReduceBudget(
+                max_context_chars=args.max_context_chars,
+                max_output_tokens=args.max_output_tokens,
+                max_calls=args.max_calls,
+                timeout_seconds=args.timeout_seconds,
+                max_attempts=args.max_attempts,
+                input_cost_per_million_usd=args.input_cost_per_million,
+                output_cost_per_million_usd=args.output_cost_per_million,
+                max_total_cost_usd=args.max_total_cost,
+            )
+            chunks = chunk_transcript(fixture.episode, fixture.document)
+            plan = plan_map_reduce_for_transcript(
+                fixture.episode,
+                fixture.document,
+                chunks,
+                topics=None,
+                budget=map_budget,
+            )
+            serialized = plan.model_dump_json(indent=2)
+            (args.output_dir / "map-reduce-plan.json").write_text(
+                serialized + "\n",
+                encoding="utf-8",
+            )
+            print(serialized)
+            if not plan.within_budget:
+                reason = plan.failure_reason or "MAP_REDUCE_BUDGET_EXCEEDED"
+                print(
+                    f"{reason}: map-reduce plan is not executable",
+                    file=sys.stderr,
+                )
+                return 2
+            return 0
         embedder = HashingEmbedder(dimensions=64)
         with Ledger(args.output_dir / "evaluation.sqlite3") as ledger:
             ledger.save_transcript(fixture.episode, fixture.document)

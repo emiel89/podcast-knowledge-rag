@@ -6,15 +6,22 @@ from typing import Protocol
 from pydantic import HttpUrl
 
 from podcast_rag.contracts import (
+    Chunk,
     EpisodeRef,
     EpisodeStudyGuide,
     RetrievalQuery,
     RetrievedChunk,
+    TranscriptDocument,
 )
 from podcast_rag.errors import ContextBudgetError, GenerationError, PodcastRagError
 from podcast_rag.generation.context import ContextSelection, select_full_context
 from podcast_rag.generation.exporters import ExportPaths, export_study_guide
 from podcast_rag.generation.grounding import validate_guide_grounding
+from podcast_rag.generation.map_reduce import (
+    MapReduceBudget,
+    MapReducePlan,
+    plan_map_reduce,
+)
 from podcast_rag.generation.prompts import build_prompts
 from podcast_rag.indexing.embeddings import Embedder, HashingEmbedder
 from podcast_rag.indexing.store import IndexStore
@@ -135,6 +142,52 @@ def prepare_full_context(
         )
         for chunk in selection.chunks
     ]
+
+
+def plan_map_reduce_for_transcript(
+    episode: EpisodeRef,
+    document: TranscriptDocument,
+    chunks: list[Chunk],
+    *,
+    topics: list[str] | None,
+    budget: MapReduceBudget,
+) -> MapReducePlan:
+    empty_bundle = build_prompts(
+        episode,
+        retrieved=[],
+        topics=topics,
+        transcript_sha256=document.sha256,
+    )
+    return plan_map_reduce(
+        chunks,
+        fixed_prompt_characters=len(empty_bundle.system) + len(empty_bundle.user),
+        budget=budget,
+    )
+
+
+def plan_map_reduce_for_ledger(
+    ledger: Ledger,
+    *,
+    feed_url: str,
+    episode_guid: str,
+    topics: list[str] | None,
+    budget: MapReduceBudget,
+) -> MapReducePlan:
+    stored = _stored_for_generation(ledger, feed_url, episode_guid)
+    store = IndexStore(ledger.connection)
+    chunks = store.current_chunk_metadata(
+        str(stored.episode.feed_url),
+        stored.episode.guid,
+    )
+    if not chunks:
+        raise GenerationError("No indexed chunks are available for this episode")
+    return plan_map_reduce_for_transcript(
+        stored.episode,
+        stored.document,
+        chunks,
+        topics=topics,
+        budget=budget,
+    )
 
 
 def run_generation(

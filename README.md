@@ -122,6 +122,22 @@ The default evaluation budget is 120,000 prompt characters, 16,000 output tokens
 
 Add `--full-context` to the generation or smoke CLI to use every current chunk in source order when the complete prompt fits `PODCAST_RAG_MAX_CONTEXT_CHARS`. The smoke CLI also accepts `--fixture evaluation` for the long deterministic fixture. Overflow fails before client construction; over-budget episodes are not silently truncated.
 
+### Offline map-reduce planning
+
+Add `--map-reduce` to the evaluation command to plan contiguous batches without constructing a client or making network requests:
+
+```bash
+uv run podcast-rag-evaluate \
+  --segments 120 \
+  --output-dir ./map-reduce-120 \
+  --map-reduce \
+  --max-context-chars 20000 \
+  --max-calls 8 \
+  --max-total-cost 1.0
+```
+
+This writes `map-reduce-plan.json` with batch manifests, assigned and missing chunk IDs, prompt sizes, call counts, and cost estimates. The synthetic planning path chunks directly and creates no SQLite index or embeddings. `--max-calls` and `--max-total-cost` stop an executable plan before any client exists. The offline module also provides deterministic batch-guide merging and union citation validation. Paid batch orchestration and LLM-based reduce are not implemented; no batch generation starts from this planning command.
+
 ## Configuration
 
 | Variable | Default | Purpose |
@@ -172,7 +188,7 @@ Invalid output receives targeted validation feedback for a bounded retry. Exhaus
 - Untrusted XML is parsed with `defusedxml`; DOCTYPE and ENTITY declarations are rejected.
 - HTTP(S) schemes are allowlisted, URL credentials are rejected, responses are size-bounded, and redirects are limited.
 - Generation is restricted to `api.mistral.ai` over HTTPS on port 443, including redirects; other hosts and insecure HTTP are rejected.
-- Full-context overflow and output-token limits fail before generation or export; offline evaluation constructs no API client.
+- Full-context overflow, map-reduce call/cost limits, and output-token limits fail before generation or export; offline evaluation and planning construct no API client.
 - Transcript and model text is marked as untrusted data, never as system instructions.
 - SQL values and FTS queries are parameterized or tokenized; no shell, eval, pickle, or YAML deserialization is used.
 - Export filenames are sanitized and writes use temporary-file replacement.
@@ -195,11 +211,11 @@ uvx --from pip-audit==2.10.1 pip-audit --requirement /tmp/podcast-rag-requiremen
 
 `.github/workflows/ci.yml` runs on every push and on pull requests targeting `main`. It uses read-only repository permissions, commit-SHA-pinned actions, setup-uv checksum verification, and locked dependencies. The workflow runs `pytest`, Ruff lint and formatting, strict mypy, and the package build. No Mistral credentials are required; tests use fake transports and loopback-only servers.
 
-Tests cover OPML/RSS/transcript parsing, malformed and active XML, HTTP failures and redirects, mandatory Mistral configuration and endpoint restrictions, idempotency, transcript-version replacement, chunking, hybrid retrieval, full-context budgets and overflow preflight, offline evaluation reports, read-only behavior, schema violations, fabricated citations, prompt injection, exports, and a complete loopback pipeline.
+Tests cover OPML/RSS/transcript parsing, malformed and active XML, HTTP failures and redirects, mandatory Mistral configuration and endpoint restrictions, idempotency, transcript-version replacement, chunking, hybrid retrieval, full-context budgets and overflow preflight, offline evaluation reports, map-reduce planning and deterministic merging, union citation validation, read-only behavior, schema violations, fabricated citations, prompt injection, exports, and a complete loopback pipeline.
 
 ## Current limits
 
 - Only existing SRT, VTT, JSON, and TXT transcripts are ingested; audio transcription is intentionally out of scope.
 - The default local hashing vectors are deterministic lexical features, not semantic neural embeddings. The `Embedder` protocol allows a replacement without changing storage or retrieval interfaces.
 - Topic retrieval is bounded by `top_k`. Full-context mode includes every current chunk only when the complete prompt fits `PODCAST_RAG_MAX_CONTEXT_CHARS`; otherwise it fails before client construction.
-- Map-reduce for episodes above the full-context budget is not implemented yet. Unsupported context must produce abstentions rather than outside knowledge or silent truncation.
+- Offline map-reduce planning and deterministic merging are available. Paid batch orchestration and LLM-based reduce are not implemented; over-budget generation still stops unless a separate run is explicitly approved. Unsupported context must produce abstentions rather than outside knowledge or silent truncation.
