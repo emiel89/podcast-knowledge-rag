@@ -97,6 +97,22 @@ def test_cloze_flashcard_requires_cloze_marker() -> None:
             citations=[make_citation()],
         )
 
+    with pytest.raises(ValidationError, match="cloze"):
+        Flashcard(
+            card_type="cloze",
+            front="A statement with {{c1::hidden text",
+            back="An answer [chunk-1 | 00:01:05]",
+            citations=[make_citation()],
+        )
+
+    parsed = Flashcard(
+        card_type="cloze",
+        front="A sentence with {{c1::hidden text}}.",
+        back="An answer [chunk-1 | 00:01:05]",
+        citations=[make_citation()],
+    )
+    assert parsed.front == "A sentence with {{c1::hidden text}}."
+
 
 def quiz_data(**overrides: Any) -> dict[str, Any]:
     data: dict[str, Any] = {
@@ -167,6 +183,17 @@ def test_citation_schema_describes_final_tags() -> None:
         assert "final characters" in description
         assert "no trailing punctuation or prose" in description
         assert "number and order" in description
+
+
+def test_cloze_schema_describes_marker_requirement() -> None:
+    properties = EpisodeStudyGuide.model_json_schema()["$defs"]["Flashcard"]["properties"]
+
+    for field_name in ("card_type", "front"):
+        description = properties[field_name].get("description", "")
+        assert "cloze" in description
+        assert "{{c1::" in description
+        assert "front" in description
+        assert "back" in description
 
 
 def test_models_reject_extra_fields() -> None:

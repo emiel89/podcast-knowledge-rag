@@ -61,3 +61,19 @@ def test_prompts_require_recall_mix_and_separate_expected_abstentions() -> None:
     assert "Expected abstention topics" in bundle.user
     assert "Launch code" in bundle.user
     assert "Requested topics: All major points in the context" in bundle.user
+
+
+def test_prompts_describe_cloze_marker_format() -> None:
+    chunk = make_chunk()
+    bundle = build_prompts(
+        make_episode(),
+        retrieved=[make_retrieved(chunk)],
+        topics=None,
+        transcript_sha256=chunk.transcript_sha256,
+    )
+
+    assert 'card_type="cloze"' in bundle.system
+    assert "A sentence with {{c1::hidden text}}." in bundle.system
+    assert "opening {{c1::" in bundle.system
+    assert "closing }}" in bundle.system
+    assert "in front, not in back" in bundle.system

@@ -10,6 +10,10 @@ CITATION_TERMINATION_DESCRIPTION = (
     "no trailing punctuation or prose. Tags must match the citations array "
     "in number and order."
 )
+CLOZE_MARKER_DESCRIPTION = (
+    'For card_type="cloze", front must wrap hidden text as {{c1::hidden text}}, '
+    "with opening {{c1:: and closing }}. Put the marker in front, not in back."
+)
 
 
 class StrictModel(BaseModel):
@@ -75,8 +79,8 @@ class CitedText(StrictModel):
 
 
 class Flashcard(StrictModel):
-    card_type: Literal["qa", "cloze"]
-    front: str = Field(min_length=1)
+    card_type: Literal["qa", "cloze"] = Field(description=CLOZE_MARKER_DESCRIPTION)
+    front: str = Field(min_length=1, description=CLOZE_MARKER_DESCRIPTION)
     back: str = Field(min_length=1, description=CITATION_TERMINATION_DESCRIPTION)
     citations: list[Citation] = Field(min_length=1)
 

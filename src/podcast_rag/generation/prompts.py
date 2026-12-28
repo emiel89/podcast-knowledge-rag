@@ -28,6 +28,9 @@ retrieved context. If none is supplied, add an abstention instead of a generic d
 or mere restatement.
 Create at least 3 multiple-choice quiz items and at least 3 short-answer quiz items.
 When the context supports enough distinct content, include both QA and cloze flashcards.
+For card_type="cloze", front must wrap the hidden text as {{c1::hidden text}},
+with opening {{c1:: and closing }}. Put the marker in front, not in back.
+Format example: A sentence with {{c1::hidden text}}.
 
 Return one JSON object matching the supplied EpisodeStudyGuide schema. Do not use Markdown
 fences or add fields. Do not emit an empty guide: include grounded content or abstentions.

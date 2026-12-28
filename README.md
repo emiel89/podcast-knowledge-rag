@@ -196,6 +196,7 @@ The deterministic post-generation gate checks:
 - For content-bearing final guides, at least 3 multiple-choice and 3 short-answer quiz items; abstention-only output remains allowed.
 - Exact expected abstention topics when the evaluation fixture supplies them.
 - Inline citation tags as the final characters of each cited field, without trailing punctuation or prose.
+- Cloze flashcards require a `{{c1::...}}` marker in `front`, not in `back`; the prompt and JSON schema describe the same format.
 
 Invalid output receives targeted validation feedback for a bounded retry. Exhausted retries fail loudly and no study files are exported. Unsupported topics use `[NOT IN TRANSCRIPT]`; contradictory host or guest positions remain separately cited. Final map-reduce merges enforce the same quiz composition, while partial batches do not.
 

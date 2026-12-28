@@ -31,6 +31,15 @@ def fake_client(segment_count: int = 24) -> FakeClient:
     episode, document = build_smoke_fixture(segment_count)
     chunk = chunk_transcript(episode, document)[0]
     guide = make_final_guide(chunk, episode)
+    guide.active_recall.flashcards.append(
+        guide.active_recall.flashcards[0].model_copy(
+            deep=True,
+            update={
+                "card_type": "cloze",
+                "front": "A sentence with {{c1::hidden text}}.",
+            },
+        )
+    )
     for _, _, citations in cited_items(guide):
         for citation in citations:
             citation.start_ms = chunk.start_ms
@@ -69,6 +78,7 @@ def test_smoke_main_runs_exactly_one_call_and_verifies(
     payload = json.loads(captured.out)
     assert payload["verified"] is True
     assert payload["attempts"] == 1
+    assert payload["flashcards"] == 2
     assert payload["segment_count"] == 24
     assert payload["model"] == "mistral-5-flash"
     assert Path(payload["json_path"]).exists()

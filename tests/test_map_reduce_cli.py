@@ -20,6 +20,8 @@ def test_map_reduce_cli_writes_offline_plan(
             "--map-reduce",
             "--max-context-chars",
             "10000",
+            "--max-calls",
+            "12",
         ]
     )
 
