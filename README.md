@@ -120,7 +120,20 @@ The command writes `evaluation-report.json` with baseline and full-context chunk
 
 The default evaluation budget is 120,000 prompt characters, 16,000 output tokens, a 300-second timeout, and one attempt. If the complete prompt exceeds the character budget, the command still writes the report, prints `CONTEXT_BUDGET_EXCEEDED`, and exits with status 2 before constructing a client.
 
-Add `--full-context` to the generation or smoke CLI to use every current chunk in source order when the complete prompt fits `PODCAST_RAG_MAX_CONTEXT_CHARS`. The smoke CLI also accepts `--fixture evaluation` for the long deterministic fixture. Overflow fails before client construction; over-budget episodes are not silently truncated.
+Add `--full-context` to the generation or smoke CLI to use every current chunk in source order when the complete prompt fits `PODCAST_RAG_MAX_CONTEXT_CHARS`. The smoke CLI also accepts `--fixture evaluation` for the long deterministic fixture. Overflow fails before client construction; over-budget episodes are not silently truncated. Evaluation smoke prompts include the fixture's expected abstention topic as a separate untrusted-data block and validate its exact presence in the output.
+
+### Offline generated-guide evaluation
+
+Add `--guide` to evaluate an existing generated JSON guide against the same deterministic fixture, again without credentials, a Mistral client, or network access:
+
+```bash
+uv run podcast-rag-evaluate \
+  --segments 120 \
+  --output-dir ./evaluation-120-guide \
+  --guide ./mistral-full-context-120-fixed/evaluation-episode-68b43e3739.json
+```
+
+The updated `evaluation-report.json` adds `validation_status`, generated fact coverage overall and per region, expected abstention coverage, quiz/flashcard type counts, citation counts, bounded validation errors, and `mean_concept_quote_token_overlap`. The last metric is a lexical similarity signal between concept explanations and their supporting quotes, not a semantic quality score. Invalid guides produce exit status 2 while still writing the report. `--guide` cannot be combined with `--map-reduce`; actual API usage remains `null` unless separately supplied by a future usage-reporting integration.
 
 ### Offline map-reduce planning
 
@@ -180,8 +193,11 @@ The deterministic post-generation gate checks:
 - Host names in host-specific framing.
 - Concept relationships supported by the retrieved context, or an explicit abstention.
 - Nonempty grounded content or an explicit abstention.
+- For content-bearing final guides, at least 3 multiple-choice and 3 short-answer quiz items; abstention-only output remains allowed.
+- Exact expected abstention topics when the evaluation fixture supplies them.
+- Inline citation tags as the final characters of each cited field, without trailing punctuation or prose.
 
-Invalid output receives targeted validation feedback for a bounded retry. Exhausted retries fail loudly and no study files are exported. Unsupported topics use `[NOT IN TRANSCRIPT]`; contradictory host or guest positions remain separately cited.
+Invalid output receives targeted validation feedback for a bounded retry. Exhausted retries fail loudly and no study files are exported. Unsupported topics use `[NOT IN TRANSCRIPT]`; contradictory host or guest positions remain separately cited. Final map-reduce merges enforce the same quiz composition, while partial batches do not.
 
 ## Security and efficiency controls
 
@@ -211,7 +227,7 @@ uvx --from pip-audit==2.10.1 pip-audit --requirement /tmp/podcast-rag-requiremen
 
 `.github/workflows/ci.yml` runs on every push and on pull requests targeting `main`. It uses read-only repository permissions, commit-SHA-pinned actions, setup-uv checksum verification, and locked dependencies. The workflow runs `pytest`, Ruff lint and formatting, strict mypy, and the package build. No Mistral credentials are required; tests use fake transports and loopback-only servers.
 
-Tests cover OPML/RSS/transcript parsing, malformed and active XML, HTTP failures and redirects, mandatory Mistral configuration and endpoint restrictions, idempotency, transcript-version replacement, chunking, hybrid retrieval, full-context budgets and overflow preflight, offline evaluation reports, map-reduce planning and deterministic merging, union citation validation, read-only behavior, schema violations, fabricated citations, prompt injection, exports, and a complete loopback pipeline.
+Tests cover OPML/RSS/transcript parsing, malformed and active XML, HTTP failures and redirects, mandatory Mistral configuration and endpoint restrictions, idempotency, transcript-version replacement, chunking, hybrid retrieval, full-context budgets and overflow preflight, offline context and generated-guide evaluation reports, recall composition and expected abstentions, map-reduce planning and deterministic merging, union citation validation, read-only behavior, schema violations, fabricated citations, prompt injection, exports, and a complete loopback pipeline.
 
 ## Current limits
 

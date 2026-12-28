@@ -149,6 +149,14 @@ def evaluate_generated_guide(
         )
     except (PodcastRagError, ValueError) as exc:
         errors.append(_bounded_error(exc))
+    if missing_abstentions and not any(
+        "Missing expected abstention topics" in error for error in errors
+    ):
+        errors.append(
+            _bounded_error(
+                ValueError("Missing expected abstention topics: " + ", ".join(missing_abstentions))
+            )
+        )
     if missing_ids:
         errors.append(
             _bounded_error(

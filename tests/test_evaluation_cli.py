@@ -74,6 +74,37 @@ def test_evaluation_cli_evaluates_generated_guide(
     assert json.loads((output_dir / "evaluation-report.json").read_text()) == payload
 
 
+def test_evaluation_cli_returns_two_and_writes_report_for_invalid_guide(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    fixture = build_evaluation_fixture(12)
+    guide = make_generated_guide(fixture)
+    guide.active_recall.quiz_items = guide.active_recall.quiz_items[:3]
+    guide_path = tmp_path / "guide.json"
+    guide_path.write_text(guide.model_dump_json())
+    output_dir = tmp_path / "report"
+
+    result = main(
+        [
+            "--segments",
+            "12",
+            "--output-dir",
+            str(output_dir),
+            "--guide",
+            str(guide_path),
+        ]
+    )
+
+    captured = capsys.readouterr()
+    assert result == 2
+    assert "Generated guide evaluation failed" in captured.err
+    payload = json.loads(captured.out)
+    assert payload["validation_status"] == "failed"
+    assert any("at least 3" in error for error in payload["validation_errors"])
+    assert json.loads((output_dir / "evaluation-report.json").read_text()) == payload
+
+
 def test_evaluation_cli_overflow_writes_report_before_any_client(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],

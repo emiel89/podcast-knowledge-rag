@@ -1,6 +1,7 @@
 from podcast_rag.contracts import (
     Abstention,
     ActiveRecall,
+    Chunk,
     Citation,
     Concept,
     CoreSummary,
@@ -104,7 +105,7 @@ def make_generated_guide(fixture: EvaluationFixture) -> EpisodeStudyGuide:
 
 def make_context_report(
     fixture: EvaluationFixture,
-) -> tuple[EvaluationReport, list]:
+) -> tuple[EvaluationReport, list[Chunk]]:
     chunks = chunk_transcript(fixture.episode, fixture.document)
     selection = select_full_context(
         chunks,
@@ -191,6 +192,27 @@ def test_generated_evaluation_fails_missing_expected_abstention() -> None:
 
     assert evaluated.validation_status == "failed"
     assert evaluated.missing_abstention_topics == fixture.abstention_topics
+    assert any(
+        "Missing expected abstention topics" in error for error in evaluated.validation_errors
+    )
+
+
+def test_generated_evaluation_reports_combined_contract_failures() -> None:
+    fixture = build_evaluation_fixture(12)
+    report, chunks = make_context_report(fixture)
+    guide = make_generated_guide(fixture)
+    guide.active_recall.quiz_items = guide.active_recall.quiz_items[:3]
+    guide.abstentions = []
+
+    evaluated = evaluate_generated_guide(
+        report,
+        fixture=fixture,
+        chunks=chunks,
+        guide=guide,
+    )
+
+    assert evaluated.validation_status == "failed"
+    assert any("at least 3" in error for error in evaluated.validation_errors)
     assert any(
         "Missing expected abstention topics" in error for error in evaluated.validation_errors
     )
