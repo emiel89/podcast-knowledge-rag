@@ -41,3 +41,23 @@ def test_prompts_require_citation_tags_to_be_final_characters() -> None:
     assert "flashcard back" in bundle.system
     assert "quiz answer_key" in bundle.system
     assert "number and order" in bundle.system
+
+
+def test_prompts_require_recall_mix_and_separate_expected_abstentions() -> None:
+    chunk = make_chunk()
+    bundle = build_prompts(
+        make_episode(),
+        retrieved=[make_retrieved(chunk)],
+        topics=None,
+        transcript_sha256=chunk.transcript_sha256,
+        expected_abstention_topics=["Launch code"],
+    )
+
+    assert "at least 3 multiple-choice" in bundle.system
+    assert "at least 3 short-answer" in bundle.system
+    assert "QA and cloze" in bundle.system
+    assert "explicit relationship" in bundle.system
+    assert "mere restatement" in bundle.system
+    assert "Expected abstention topics" in bundle.user
+    assert "Launch code" in bundle.user
+    assert "Requested topics: All major points in the context" in bundle.user

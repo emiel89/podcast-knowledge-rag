@@ -10,7 +10,7 @@ from podcast_rag.indexing import main as indexing_main
 from podcast_rag.indexing.chunking import chunk_transcript
 from podcast_rag.ingestion import main as ingestion_main
 from podcast_rag.verification import main as verification_main
-from tests.grounding_helpers import make_guide
+from tests.grounding_helpers import make_final_guide
 from tests.test_http_security import QuietHandler, serve
 
 SRT_CONTENT = b"""1
@@ -94,7 +94,7 @@ def test_complete_local_pipeline(
             ],
         )
         chunk = chunk_transcript(episode, document)[0]
-        guide = make_guide(chunk, episode)
+        guide = make_final_guide(chunk, episode)
 
         class StaticClient:
             def generate(self, system_prompt: str, user_prompt: str) -> str:

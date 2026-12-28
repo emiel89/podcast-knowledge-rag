@@ -21,7 +21,11 @@ from podcast_rag.contracts import (
 )
 from podcast_rag.errors import GenerationError, MapReduceBudgetError
 from podcast_rag.generation.context import format_chunk_context
-from podcast_rag.generation.grounding import cited_items, validate_guide_grounding
+from podcast_rag.generation.grounding import (
+    cited_items,
+    validate_final_generation_contract,
+    validate_guide_grounding,
+)
 
 FailureReason = Literal[
     "CONTEXT_BUDGET_EXCEEDED",
@@ -429,9 +433,10 @@ def validate_merged_guide(
         )
         for chunk in chunks
     ]
-    return validate_guide_grounding(
+    validated = validate_guide_grounding(
         guide,
         retrieved=retrieved,
         episode=episode,
         transcript_sha256=transcript_sha256,
     )
+    return validate_final_generation_contract(validated)

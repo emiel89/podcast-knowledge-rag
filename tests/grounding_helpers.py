@@ -130,3 +130,22 @@ def make_guide(chunk: Chunk, episode: EpisodeRef) -> EpisodeStudyGuide:
         ),
         abstentions=[],
     )
+
+
+def make_final_guide(chunk: Chunk, episode: EpisodeRef) -> EpisodeStudyGuide:
+    guide = make_guide(chunk, episode)
+    multiple_choice = guide.active_recall.quiz_items[0]
+    short_answer = multiple_choice.model_copy(
+        update={
+            "kind": "short_answer",
+            "options": None,
+            "correct_option": None,
+        }
+    )
+    guide.active_recall.quiz_items = [
+        multiple_choice.model_copy(update={"question": f"Multiple choice {index}"})
+        for index in range(3)
+    ] + [
+        short_answer.model_copy(update={"question": f"Short answer {index}"}) for index in range(3)
+    ]
+    return guide

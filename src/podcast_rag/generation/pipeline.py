@@ -16,7 +16,10 @@ from podcast_rag.contracts import (
 from podcast_rag.errors import ContextBudgetError, GenerationError, PodcastRagError
 from podcast_rag.generation.context import ContextSelection, select_full_context
 from podcast_rag.generation.exporters import ExportPaths, export_study_guide
-from podcast_rag.generation.grounding import validate_guide_grounding
+from podcast_rag.generation.grounding import (
+    validate_final_generation_contract,
+    validate_guide_grounding,
+)
 from podcast_rag.generation.map_reduce import (
     MapReduceBudget,
     MapReducePlan,
@@ -90,6 +93,7 @@ def plan_full_context(
     episode_guid: str,
     topics: list[str] | None,
     max_context_chars: int,
+    expected_abstention_topics: list[str] | None = None,
 ) -> ContextSelection:
     stored = _stored_for_generation(ledger, feed_url, episode_guid)
     store = IndexStore(ledger.connection)
@@ -104,6 +108,7 @@ def plan_full_context(
         retrieved=[],
         topics=topics,
         transcript_sha256=stored.document.sha256,
+        expected_abstention_topics=expected_abstention_topics,
     )
     return select_full_context(
         chunks,
@@ -119,6 +124,7 @@ def prepare_full_context(
     episode_guid: str,
     topics: list[str] | None,
     max_context_chars: int,
+    expected_abstention_topics: list[str] | None = None,
 ) -> list[RetrievedChunk]:
     selection = plan_full_context(
         ledger,
@@ -126,6 +132,7 @@ def prepare_full_context(
         episode_guid=episode_guid,
         topics=topics,
         max_context_chars=max_context_chars,
+        expected_abstention_topics=expected_abstention_topics,
     )
     if not selection.within_budget:
         raise ContextBudgetError(
@@ -203,6 +210,7 @@ def run_generation(
     vector_weight: float = 0.5,
     max_attempts: int = 2,
     prepared_retrieved: list[RetrievedChunk] | None = None,
+    expected_abstention_topics: list[str] | None = None,
 ) -> GenerationResult:
     if max_attempts < 1:
         raise ValueError("max_attempts must be at least one")
@@ -254,6 +262,7 @@ def run_generation(
         retrieved=retrieved,
         topics=topics,
         transcript_sha256=stored.document.sha256,
+        expected_abstention_topics=expected_abstention_topics,
     )
     user_prompt = bundle.user
     errors: list[str] = []
@@ -268,6 +277,10 @@ def run_generation(
                 retrieved=retrieved,
                 episode=episode,
                 transcript_sha256=stored.document.sha256,
+            )
+            validate_final_generation_contract(
+                guide,
+                expected_abstention_topics=expected_abstention_topics,
             )
         except (PodcastRagError, ValueError) as exc:
             last_error = exc

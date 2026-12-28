@@ -9,6 +9,8 @@ from podcast_rag.contracts import (
 )
 from podcast_rag.errors import GroundingError
 
+MIN_QUIZ_ITEMS_PER_KIND = 3
+
 
 def normalized_space(text: str) -> str:
     return " ".join(text.split())
@@ -35,6 +37,40 @@ def cited_items(
         yield f"flashcard {index}", card.back, card.citations
     for index, quiz_item in enumerate(guide.active_recall.quiz_items):
         yield f"quiz item {index}", quiz_item.answer_key, quiz_item.citations
+
+
+def validate_final_generation_contract(
+    guide: EpisodeStudyGuide,
+    *,
+    expected_abstention_topics: list[str] | None = None,
+) -> EpisodeStudyGuide:
+    has_content = any(
+        (
+            guide.summary.major_points,
+            guide.summary.concepts,
+            guide.host_framing.entries,
+            guide.active_recall.flashcards,
+            guide.active_recall.quiz_items,
+        )
+    )
+    if has_content or not guide.abstentions:
+        multiple_choice = sum(
+            item.kind == "multiple_choice" for item in guide.active_recall.quiz_items
+        )
+        short_answer = sum(item.kind == "short_answer" for item in guide.active_recall.quiz_items)
+        if multiple_choice < MIN_QUIZ_ITEMS_PER_KIND or short_answer < MIN_QUIZ_ITEMS_PER_KIND:
+            raise GroundingError(
+                "Active recall requires at least 3 multiple_choice and at least 3 "
+                f"short_answer quiz items; got {multiple_choice} multiple_choice and "
+                f"{short_answer} short_answer"
+            )
+
+    actual_topics = {item.topic for item in guide.abstentions}
+    missing = [topic for topic in expected_abstention_topics or [] if topic not in actual_topics]
+    if missing:
+        formatted = ", ".join(topic[:200] for topic in missing[:5])
+        raise GroundingError(f"Missing expected abstention topics: {formatted}")
+    return guide
 
 
 def validate_guide_grounding(

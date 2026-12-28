@@ -22,6 +22,7 @@ from tests.grounding_helpers import (
     make_chunk,
     make_citation,
     make_episode,
+    make_final_guide,
     make_guide,
 )
 
@@ -67,7 +68,7 @@ def actual_guide() -> EpisodeStudyGuide:
     episode = make_episode()
     document = make_document()
     chunk = chunk_transcript(episode, document)[0]
-    return make_guide(chunk, episode)
+    return make_final_guide(chunk, episode)
 
 
 def test_generation_validates_exports_and_marks_episode(tmp_path: Path) -> None:
@@ -121,6 +122,113 @@ def test_generation_retries_with_validation_feedback(tmp_path: Path) -> None:
     assert result.attempts == 2
     assert len(client.calls) == 2
     assert "Previous output failed validation" in client.calls[1][1]
+
+
+def test_generation_rejects_insufficient_quiz_mix_without_export(tmp_path: Path) -> None:
+    episode = make_episode()
+    chunk = chunk_transcript(episode, make_document())[0]
+    guide = make_guide(chunk, episode)
+    embedder = HashingEmbedder(dimensions=16)
+    client = FakeGenerationClient([guide.model_dump_json()])
+    output_dir = tmp_path / "out"
+
+    with Ledger(tmp_path / "ledger.sqlite3") as ledger:
+        ledger.save_transcript(episode, make_document())
+        run_indexing(ledger, embedder=embedder)
+        with pytest.raises(GenerationError, match="at least 3"):
+            run_generation(
+                ledger,
+                feed_url=str(episode.feed_url),
+                episode_guid=episode.guid,
+                client=client,
+                output_dir=output_dir,
+                embedder=embedder,
+                max_attempts=1,
+            )
+
+    assert len(client.calls) == 1
+    assert not output_dir.exists()
+
+
+def test_generation_retries_with_quiz_composition_feedback(tmp_path: Path) -> None:
+    episode = make_episode()
+    document = make_document()
+    chunk = chunk_transcript(episode, document)[0]
+    invalid = make_guide(chunk, episode)
+    valid = make_final_guide(chunk, episode)
+    embedder = HashingEmbedder(dimensions=16)
+    client = FakeGenerationClient([invalid.model_dump_json(), valid.model_dump_json()])
+
+    with Ledger(tmp_path / "ledger.sqlite3") as ledger:
+        ledger.save_transcript(episode, document)
+        run_indexing(ledger, embedder=embedder)
+        result = run_generation(
+            ledger,
+            feed_url=str(episode.feed_url),
+            episode_guid=episode.guid,
+            client=client,
+            output_dir=tmp_path / "out",
+            embedder=embedder,
+            max_attempts=2,
+        )
+
+    assert result.attempts == 2
+    assert "at least 3" in client.calls[1][1]
+
+
+def test_generation_passes_expected_abstention_topics_to_prompt_and_validator(
+    tmp_path: Path,
+) -> None:
+    episode = make_episode()
+    guide = actual_guide()
+    guide.abstentions = [Abstention(topic="Launch code", reason="No supporting retrieved context")]
+    embedder = HashingEmbedder(dimensions=16)
+    client = FakeGenerationClient([guide.model_dump_json()])
+
+    with Ledger(tmp_path / "ledger.sqlite3") as ledger:
+        ledger.save_transcript(episode, make_document())
+        run_indexing(ledger, embedder=embedder)
+        result = run_generation(
+            ledger,
+            feed_url=str(episode.feed_url),
+            episode_guid=episode.guid,
+            client=client,
+            output_dir=tmp_path / "out",
+            embedder=embedder,
+            expected_abstention_topics=["Launch code"],
+            max_attempts=1,
+        )
+
+    assert result.guide == guide
+    assert "Expected abstention topics" in client.calls[0][1]
+    assert "Launch code" in client.calls[0][1]
+
+
+def test_generation_rejects_missing_expected_abstention_without_export(
+    tmp_path: Path,
+) -> None:
+    episode = make_episode()
+    guide = actual_guide()
+    embedder = HashingEmbedder(dimensions=16)
+    client = FakeGenerationClient([guide.model_dump_json()])
+    output_dir = tmp_path / "out"
+
+    with Ledger(tmp_path / "ledger.sqlite3") as ledger:
+        ledger.save_transcript(episode, make_document())
+        run_indexing(ledger, embedder=embedder)
+        with pytest.raises(GenerationError, match="Missing expected abstention topics"):
+            run_generation(
+                ledger,
+                feed_url=str(episode.feed_url),
+                episode_guid=episode.guid,
+                client=client,
+                output_dir=output_dir,
+                embedder=embedder,
+                expected_abstention_topics=["Launch code"],
+                max_attempts=1,
+            )
+
+    assert not output_dir.exists()
 
 
 def test_generation_never_exports_repeated_grounding_failures(tmp_path: Path) -> None:

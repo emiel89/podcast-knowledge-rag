@@ -14,7 +14,7 @@ from podcast_rag.indexing.embeddings import HashingEmbedder
 from podcast_rag.indexing.pipeline import run_indexing
 from podcast_rag.ingestion.ledger import Ledger
 from podcast_rag.smoke import build_smoke_fixture
-from tests.grounding_helpers import make_guide
+from tests.grounding_helpers import make_final_guide
 from tests.test_generation_pipeline import FakeGenerationClient
 
 
@@ -78,10 +78,44 @@ def test_full_context_overflow_plan_and_preflight(tmp_path: Path) -> None:
     assert len(selection.missing_chunk_ids) == len(chunk_transcript(episode, document))
 
 
+def test_full_context_budget_includes_expected_abstention_topics(tmp_path: Path) -> None:
+    episode, document = build_smoke_fixture(24)
+    embedder = HashingEmbedder(dimensions=64)
+    with Ledger(tmp_path / "ledger.sqlite3") as ledger:
+        ledger.save_transcript(episode, document)
+        run_indexing(ledger, embedder=embedder)
+        baseline = plan_full_context(
+            ledger,
+            feed_url=str(episode.feed_url),
+            episode_guid=episode.guid,
+            topics=None,
+            max_context_chars=120_000,
+        )
+        with_abstention = plan_full_context(
+            ledger,
+            feed_url=str(episode.feed_url),
+            episode_guid=episode.guid,
+            topics=None,
+            max_context_chars=120_000,
+            expected_abstention_topics=["Launch code"],
+        )
+
+        assert with_abstention.fixed_prompt_characters > baseline.fixed_prompt_characters
+        with pytest.raises(ContextBudgetError, match="CONTEXT_BUDGET_EXCEEDED"):
+            prepare_full_context(
+                ledger,
+                feed_url=str(episode.feed_url),
+                episode_guid=episode.guid,
+                topics=None,
+                max_context_chars=baseline.total_prompt_characters,
+                expected_abstention_topics=["Launch code"],
+            )
+
+
 def test_generation_uses_prepared_full_context(tmp_path: Path) -> None:
     episode, document = build_smoke_fixture(24)
     chunks = chunk_transcript(episode, document)
-    guide = make_guide(chunks[0], episode)
+    guide = make_final_guide(chunks[0], episode)
     for _, _, citations in cited_items(guide):
         for citation in citations:
             citation.start_ms = chunks[0].start_ms

@@ -136,11 +136,16 @@ def build_smoke_fixture(segment_count: int) -> tuple[EpisodeRef, TranscriptDocum
 def _fixture_parts(
     fixture: str,
     segment_count: int,
-) -> tuple[EpisodeRef, TranscriptDocument]:
+) -> tuple[EpisodeRef, TranscriptDocument, list[str] | None]:
     if fixture == "evaluation":
         evaluation = build_evaluation_fixture(segment_count)
-        return evaluation.episode, evaluation.document
-    return build_smoke_fixture(segment_count)
+        return (
+            evaluation.episode,
+            evaluation.document,
+            evaluation.abstention_topics,
+        )
+    episode, document = build_smoke_fixture(segment_count)
+    return episode, document, None
 
 
 def run_smoke(
@@ -155,7 +160,7 @@ def run_smoke(
     if output_dir.exists() and any(output_dir.iterdir()):
         raise ValueError("output_dir must be empty")
     output_dir.mkdir(parents=True, exist_ok=True)
-    episode, document = _fixture_parts(fixture, segment_count)
+    episode, document, expected_abstention_topics = _fixture_parts(fixture, segment_count)
     embedder = HashingEmbedder(dimensions=64)
 
     with Ledger(output_dir / "smoke.sqlite3") as ledger:
@@ -170,6 +175,7 @@ def run_smoke(
                 episode_guid=episode.guid,
                 topics=None,
                 max_context_chars=settings.max_context_chars,
+                expected_abstention_topics=expected_abstention_topics,
             )
             if full_context
             else None
@@ -185,6 +191,7 @@ def run_smoke(
             top_k=50,
             max_attempts=1,
             prepared_retrieved=prepared,
+            expected_abstention_topics=expected_abstention_topics,
         )
         verify_study_guide(ledger, generated.paths.json_path)
 
@@ -264,7 +271,7 @@ def main(
 
     try:
         settings = Settings.from_env()
-        _, document = _fixture_parts(args.fixture, args.segments)
+        _, document, _ = _fixture_parts(args.fixture, args.segments)
         characters = sum(len(segment.text) for segment in document.segments)
         print(
             redact(

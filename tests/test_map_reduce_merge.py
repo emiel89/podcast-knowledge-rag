@@ -17,15 +17,21 @@ from podcast_rag.generation.map_reduce import (
 )
 from podcast_rag.indexing.chunking import chunk_transcript
 from podcast_rag.smoke import build_smoke_fixture
-from tests.grounding_helpers import inline_text, make_guide
+from tests.grounding_helpers import inline_text, make_final_guide, make_guide
 
 
 def _retag(text: str, citation: Citation) -> str:
     return inline_text(INLINE_CITATION_PATTERN.sub("", text).strip(), citation)
 
 
-def make_result(chunk: Chunk, episode: EpisodeRef, batch_id: str) -> BatchResult:
-    guide = make_guide(chunk, episode)
+def make_result(
+    chunk: Chunk,
+    episode: EpisodeRef,
+    batch_id: str,
+    *,
+    final: bool = False,
+) -> BatchResult:
+    guide = make_final_guide(chunk, episode) if final else make_guide(chunk, episode)
     guide.host_framing.entries[0].host = chunk.speakers[0]
     for item in guide.summary.major_points:
         citation = item.citations[0]
@@ -164,7 +170,9 @@ def test_merge_rejects_stale_transcript_hash() -> None:
 def test_union_validation_accepts_citations_across_batches() -> None:
     episode, document = build_smoke_fixture(24)
     chunks = chunk_transcript(episode, document)[:2]
-    results = [make_result(chunk, episode, f"batch-{chunk.ordinal}") for chunk in chunks]
+    results = [
+        make_result(chunk, episode, f"batch-{chunk.ordinal}", final=True) for chunk in chunks
+    ]
     merged = merge_batch_guides(
         episode=episode,
         transcript_sha256=document.sha256,
@@ -184,4 +192,23 @@ def test_union_validation_accepts_citations_across_batches() -> None:
             episode=episode,
             transcript_sha256=document.sha256,
             chunks=chunks[:1],
+        )
+
+
+def test_union_validation_enforces_final_quiz_mix() -> None:
+    episode, document = build_smoke_fixture(24)
+    chunks = chunk_transcript(episode, document)[:2]
+    results = [make_result(chunk, episode, f"batch-{chunk.ordinal}") for chunk in chunks]
+    merged = merge_batch_guides(
+        episode=episode,
+        transcript_sha256=document.sha256,
+        results=results,
+    )
+
+    with pytest.raises(GroundingError, match="at least 3"):
+        validate_merged_guide(
+            merged,
+            episode=episode,
+            transcript_sha256=document.sha256,
+            chunks=chunks,
         )

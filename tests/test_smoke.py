@@ -4,21 +4,24 @@ from typing import Any
 
 import pytest
 
+from podcast_rag.contracts import Abstention
 from podcast_rag.errors import GenerationError
 from podcast_rag.evaluation.fixture import build_evaluation_fixture
 from podcast_rag.generation.grounding import cited_items
 from podcast_rag.indexing.chunking import chunk_transcript
 from podcast_rag.smoke import build_smoke_fixture, main
-from tests.grounding_helpers import make_guide
+from tests.grounding_helpers import make_final_guide
 
 
 class FakeClient:
     def __init__(self, response: str | Exception) -> None:
         self.response = response
         self.calls = 0
+        self.prompts: list[tuple[str, str]] = []
 
     def generate(self, system_prompt: str, user_prompt: str) -> str:
         self.calls += 1
+        self.prompts.append((system_prompt, user_prompt))
         if isinstance(self.response, Exception):
             raise self.response
         return self.response
@@ -27,7 +30,7 @@ class FakeClient:
 def fake_client(segment_count: int = 24) -> FakeClient:
     episode, document = build_smoke_fixture(segment_count)
     chunk = chunk_transcript(episode, document)[0]
-    guide = make_guide(chunk, episode)
+    guide = make_final_guide(chunk, episode)
     for _, _, citations in cited_items(guide):
         for citation in citations:
             citation.start_ms = chunk.start_ms
@@ -177,7 +180,13 @@ def test_smoke_full_context_evaluation_fixture(
     set_credentials(monkeypatch)
     fixture = build_evaluation_fixture(12)
     chunk = chunk_transcript(fixture.episode, fixture.document)[0]
-    guide = make_guide(chunk, fixture.episode)
+    guide = make_final_guide(chunk, fixture.episode)
+    guide.abstentions = [
+        Abstention(
+            topic=fixture.abstention_topics[0],
+            reason="No supporting retrieved context",
+        )
+    ]
     for _, _, citations in cited_items(guide):
         for citation in citations:
             citation.start_ms = chunk.start_ms
@@ -204,6 +213,43 @@ def test_smoke_full_context_evaluation_fixture(
     assert payload["verified"] is True
     assert payload["fixture"] == "evaluation"
     assert payload["full_context"] is True
+    assert "Expected abstention topics" in client.prompts[0][1]
+    assert fixture.abstention_topics[0] in client.prompts[0][1]
+
+
+def test_smoke_evaluation_rejects_missing_expected_abstention(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    set_credentials(monkeypatch)
+    fixture = build_evaluation_fixture(12)
+    chunk = chunk_transcript(fixture.episode, fixture.document)[0]
+    guide = make_final_guide(chunk, fixture.episode)
+    for _, _, citations in cited_items(guide):
+        for citation in citations:
+            citation.start_ms = chunk.start_ms
+            citation.end_ms = chunk.end_ms
+            citation.quote = chunk.text
+    client = FakeClient(guide.model_dump_json())
+    output_dir = tmp_path / "output"
+
+    result = main(
+        arguments(
+            output_dir,
+            "--segments",
+            "12",
+            "--fixture",
+            "evaluation",
+            "--full-context",
+            "--yes",
+        ),
+        client_factory=lambda settings: client,
+    )
+
+    assert result == 1
+    assert "Missing expected abstention topics" in capsys.readouterr().err
+    assert not list(output_dir.glob("*.json"))
 
 
 def test_smoke_full_context_overflow_before_client(
