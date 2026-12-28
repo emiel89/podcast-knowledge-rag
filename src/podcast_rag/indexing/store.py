@@ -179,6 +179,24 @@ class IndexStore:
         ).fetchall()
         return [self._stored_from_row(row) for row in rows]
 
+    def current_chunk_metadata(self, feed_url: str, episode_guid: str) -> list[Chunk]:
+        rows = self.connection.execute(
+            """
+            SELECT c.chunk_id, c.episode_guid, c.feed_url, c.transcript_sha256,
+                   c.ordinal, c.start_ms, c.end_ms, c.speakers_json, c.text
+            FROM chunks c
+            JOIN episodes e
+              ON e.feed_url = c.feed_url
+             AND e.guid = c.episode_guid
+             AND e.transcript_sha256 = c.transcript_sha256
+            WHERE c.feed_url = ? AND c.episode_guid = ?
+              AND e.status IN ('indexed', 'generated')
+            ORDER BY c.ordinal
+            """,
+            (feed_url, episode_guid),
+        ).fetchall()
+        return [self._chunk_from_row(row) for row in rows]
+
     def get_chunk(self, chunk_id: str) -> Chunk | None:
         row = self.connection.execute(
             "SELECT * FROM chunks WHERE chunk_id = ?",

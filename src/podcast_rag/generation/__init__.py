@@ -8,7 +8,7 @@ from pathlib import Path
 from podcast_rag.config import Settings
 from podcast_rag.errors import PodcastRagError
 from podcast_rag.generation.client import MistralApiClient
-from podcast_rag.generation.pipeline import run_generation
+from podcast_rag.generation.pipeline import prepare_full_context, run_generation
 from podcast_rag.indexing.embeddings import HashingEmbedder
 from podcast_rag.ingestion.ledger import Ledger
 
@@ -26,6 +26,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--top-k", type=int)
     parser.add_argument("--embedding-dims", type=int)
     parser.add_argument("--max-attempts", type=int)
+    parser.add_argument("--full-context", action="store_true")
     return parser
 
 
@@ -38,8 +39,19 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.embedding_dims is not None
             else settings.embedding_dimensions
         )
-        client = MistralApiClient(settings)
         with Ledger(args.db or settings.database_path) as ledger:
+            prepared = (
+                prepare_full_context(
+                    ledger,
+                    feed_url=args.feed_url,
+                    episode_guid=args.episode_guid,
+                    topics=args.topic,
+                    max_context_chars=settings.max_context_chars,
+                )
+                if args.full_context
+                else None
+            )
+            client = MistralApiClient(settings)
             result = run_generation(
                 ledger,
                 feed_url=args.feed_url,
@@ -55,6 +67,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     if args.max_attempts is not None
                     else settings.generation_max_attempts
                 ),
+                prepared_retrieved=prepared,
             )
     except (OSError, PodcastRagError, ValueError, sqlite3.Error) as exc:
         print(f"generation failed: {exc}", file=sys.stderr)

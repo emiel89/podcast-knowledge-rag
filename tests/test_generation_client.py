@@ -64,6 +64,7 @@ def test_mistral_client_builds_deterministic_json_request() -> None:
     assert payload["model"] == "test-model"
     assert payload["temperature"] == 0
     assert payload["top_p"] == 1
+    assert payload["max_tokens"] == 16_000
     assert payload["response_format"] == {"type": "json_object"}
     assert payload["messages"] == [
         {"role": "system", "content": "system prompt"},

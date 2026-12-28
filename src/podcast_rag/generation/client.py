@@ -288,6 +288,7 @@ class MistralApiClient:
         self.api_key = api_key
         self.timeout_seconds = settings.request_timeout_seconds
         self.max_response_bytes = settings.max_response_bytes
+        self.max_output_tokens = settings.max_output_tokens
         self.transport: ChatTransport = transport or HttpChatTransport(
             allowed_host=MISTRAL_API_HOST,
             require_https=True,
@@ -298,6 +299,7 @@ class MistralApiClient:
             "model": self.model,
             "temperature": (1.0 if self.model in REASONING_CONTROLLED_TEMPERATURE_MODELS else 0),
             "top_p": 1,
+            "max_tokens": self.max_output_tokens,
             "response_format": {"type": "json_object"},
             "messages": [
                 {"role": "system", "content": system_prompt},

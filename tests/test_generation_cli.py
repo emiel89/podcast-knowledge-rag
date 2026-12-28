@@ -106,4 +106,46 @@ def test_generation_cli_help(capsys: pytest.CaptureFixture[str]) -> None:
         main(["--help"])
 
     assert exit_info.value.code == 0
-    assert "--topic" in capsys.readouterr().out
+    help_output = capsys.readouterr().out
+    assert "--topic" in help_output
+    assert "--full-context" in help_output
+
+
+def test_generation_cli_full_context_overflow_before_client(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    episode = make_episode()
+    embedder = HashingEmbedder(dimensions=16)
+    database_path = tmp_path / "ledger.sqlite3"
+    with Ledger(database_path) as ledger:
+        ledger.save_transcript(episode, make_document())
+        run_indexing(ledger, embedder=embedder)
+
+    monkeypatch.setenv("PODCAST_RAG_MODEL", "test-model")
+    monkeypatch.setenv("PODCAST_RAG_API_KEY", "secret-value")
+    monkeypatch.setenv("PODCAST_RAG_MAX_CONTEXT_CHARS", "1")
+
+    def fail_client(settings: object) -> None:
+        raise AssertionError("Client must not be created")
+
+    monkeypatch.setattr("podcast_rag.generation.MistralApiClient", fail_client)
+    result = main(
+        [
+            "--db",
+            str(database_path),
+            "--feed-url",
+            str(episode.feed_url),
+            "--episode-guid",
+            episode.guid,
+            "--output-dir",
+            str(tmp_path / "out"),
+            "--embedding-dims",
+            "16",
+            "--full-context",
+        ]
+    )
+
+    assert result == 2
+    assert "CONTEXT_BUDGET_EXCEEDED" in capsys.readouterr().err

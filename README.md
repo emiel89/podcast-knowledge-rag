@@ -106,6 +106,22 @@ Remove-Item Env:PODCAST_RAG_API_KEY
 
 The key lasts only for the current terminal session. Do not put it in the repository, an `.env` file, the PR, logs, or chat. The command prints only the model, fixture counts, output paths, and verification results, and redacts the key from error messages. Tests use a fake client and never make a live API call.
 
+## Offline long-context evaluation
+
+Run the deterministic 120-segment evaluation without credentials, a Mistral client, or network access:
+
+```bash
+uv run podcast-rag-evaluate \
+  --segments 120 \
+  --output-dir ./evaluation-120
+```
+
+The command writes `evaluation-report.json` with baseline and full-context chunk coverage, coverage per region, expected/covered/missing fact IDs, prompt size, estimated tokens, and cost scenarios. Token estimates use four characters per token and are not a substitute for actual API usage. Cost rates default to Mistral 5 Flash list prices and can be changed with `--input-cost-per-million` and `--output-cost-per-million`.
+
+The default evaluation budget is 120,000 prompt characters, 16,000 output tokens, a 300-second timeout, and one attempt. If the complete prompt exceeds the character budget, the command still writes the report, prints `CONTEXT_BUDGET_EXCEEDED`, and exits with status 2 before constructing a client.
+
+Add `--full-context` to the generation or smoke CLI to use every current chunk in source order when the complete prompt fits `PODCAST_RAG_MAX_CONTEXT_CHARS`. The smoke CLI also accepts `--fixture evaluation` for the long deterministic fixture. Overflow fails before client construction; over-budget episodes are not silently truncated.
+
 ## Configuration
 
 | Variable | Default | Purpose |
@@ -116,6 +132,8 @@ The key lasts only for the current terminal session. Do not put it in the reposi
 | `PODCAST_RAG_MODEL` | required for generation | Mistral model name with JSON-mode support |
 | `PODCAST_RAG_TIMEOUT` | `30` | HTTP timeout in seconds |
 | `PODCAST_RAG_MAX_RESPONSE_BYTES` | `20971520` | Maximum HTTP response size |
+| `PODCAST_RAG_MAX_CONTEXT_CHARS` | `120000` | Total prompt character budget for `--full-context` |
+| `PODCAST_RAG_MAX_OUTPUT_TOKENS` | `16000` | `max_tokens` sent to Mistral, including reasoning |
 | `PODCAST_RAG_HTTP_ATTEMPTS` | `3` | Maximum ingestion HTTP attempts |
 | `PODCAST_RAG_GENERATION_ATTEMPTS` | `2` | Maximum schema/grounding attempts |
 | `PODCAST_RAG_CHUNK_CHARS` | `1200` | Maximum chunk characters |
@@ -144,6 +162,7 @@ The deterministic post-generation gate checks:
 - Citation timestamp ranges and inline-tag/metadata agreement.
 - Exact supporting quotes within the cited chunk.
 - Host names in host-specific framing.
+- Concept relationships supported by the retrieved context, or an explicit abstention.
 - Nonempty grounded content or an explicit abstention.
 
 Invalid output receives targeted validation feedback for a bounded retry. Exhausted retries fail loudly and no study files are exported. Unsupported topics use `[NOT IN TRANSCRIPT]`; contradictory host or guest positions remain separately cited.
@@ -153,6 +172,7 @@ Invalid output receives targeted validation feedback for a bounded retry. Exhaus
 - Untrusted XML is parsed with `defusedxml`; DOCTYPE and ENTITY declarations are rejected.
 - HTTP(S) schemes are allowlisted, URL credentials are rejected, responses are size-bounded, and redirects are limited.
 - Generation is restricted to `api.mistral.ai` over HTTPS on port 443, including redirects; other hosts and insecure HTTP are rejected.
+- Full-context overflow and output-token limits fail before generation or export; offline evaluation constructs no API client.
 - Transcript and model text is marked as untrusted data, never as system instructions.
 - SQL values and FTS queries are parameterized or tokenized; no shell, eval, pickle, or YAML deserialization is used.
 - Export filenames are sanitized and writes use temporary-file replacement.
@@ -175,10 +195,11 @@ uvx --from pip-audit==2.10.1 pip-audit --requirement /tmp/podcast-rag-requiremen
 
 `.github/workflows/ci.yml` runs on every push and on pull requests targeting `main`. It uses read-only repository permissions, commit-SHA-pinned actions, setup-uv checksum verification, and locked dependencies. The workflow runs `pytest`, Ruff lint and formatting, strict mypy, and the package build. No Mistral credentials are required; tests use fake transports and loopback-only servers.
 
-Tests cover OPML/RSS/transcript parsing, malformed and active XML, HTTP failures and redirects, mandatory Mistral configuration and endpoint restrictions, idempotency, transcript-version replacement, chunking, hybrid retrieval, read-only behavior, schema violations, fabricated citations, prompt injection, exports, and a complete loopback pipeline.
+Tests cover OPML/RSS/transcript parsing, malformed and active XML, HTTP failures and redirects, mandatory Mistral configuration and endpoint restrictions, idempotency, transcript-version replacement, chunking, hybrid retrieval, full-context budgets and overflow preflight, offline evaluation reports, read-only behavior, schema violations, fabricated citations, prompt injection, exports, and a complete loopback pipeline.
 
 ## Current limits
 
 - Only existing SRT, VTT, JSON, and TXT transcripts are ingested; audio transcription is intentionally out of scope.
 - The default local hashing vectors are deterministic lexical features, not semantic neural embeddings. The `Embedder` protocol allows a replacement without changing storage or retrieval interfaces.
-- `top_k` bounds retrieved context. Large episodes may require topic-specific generation or a larger value; unsupported context must produce abstentions rather than outside knowledge.
+- Topic retrieval is bounded by `top_k`. Full-context mode includes every current chunk only when the complete prompt fits `PODCAST_RAG_MAX_CONTEXT_CHARS`; otherwise it fails before client construction.
+- Map-reduce for episodes above the full-context budget is not implemented yet. Unsupported context must produce abstentions rather than outside knowledge or silent truncation.

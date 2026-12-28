@@ -8,6 +8,7 @@ COMMAND_MODULES = {
     "indexing": "podcast_rag.indexing",
     "retrieval": "podcast_rag.retrieval",
     "generation": "podcast_rag.generation",
+    "evaluation": "podcast_rag.evaluation",
     "verification": "podcast_rag.verification",
 }
 

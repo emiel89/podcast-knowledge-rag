@@ -32,6 +32,8 @@ class Settings:
     api_key: str | None = field(default=None, repr=False)
     request_timeout_seconds: float = 30.0
     max_response_bytes: int = 20 * 1024 * 1024
+    max_context_chars: int = 120_000
+    max_output_tokens: int = 16_000
     http_max_attempts: int = 3
     generation_max_attempts: int = 2
     chunk_max_chars: int = 1200
@@ -45,6 +47,10 @@ class Settings:
             raise ValueError("request_timeout_seconds must be positive")
         if self.max_response_bytes <= 0:
             raise ValueError("max_response_bytes must be positive")
+        if self.max_context_chars <= 0:
+            raise ValueError("max_context_chars must be positive")
+        if self.max_output_tokens <= 0:
+            raise ValueError("max_output_tokens must be positive")
         if self.http_max_attempts < 1 or self.generation_max_attempts < 1:
             raise ValueError("attempt limits must be at least one")
         if self.chunk_max_chars <= 0:
@@ -70,6 +76,8 @@ class Settings:
             max_response_bytes=_integer_env(
                 values, "PODCAST_RAG_MAX_RESPONSE_BYTES", 20 * 1024 * 1024
             ),
+            max_context_chars=_integer_env(values, "PODCAST_RAG_MAX_CONTEXT_CHARS", 120_000),
+            max_output_tokens=_integer_env(values, "PODCAST_RAG_MAX_OUTPUT_TOKENS", 16_000),
             http_max_attempts=_integer_env(values, "PODCAST_RAG_HTTP_ATTEMPTS", 3),
             generation_max_attempts=_integer_env(values, "PODCAST_RAG_GENERATION_ATTEMPTS", 2),
             chunk_max_chars=_integer_env(values, "PODCAST_RAG_CHUNK_CHARS", 1200),

@@ -18,3 +18,7 @@ class GroundingError(PodcastRagError):
 
 class GenerationError(PodcastRagError):
     pass
+
+
+class ContextBudgetError(PodcastRagError):
+    pass

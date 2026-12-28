@@ -5,6 +5,7 @@ from typing import Any
 import pytest
 
 from podcast_rag.errors import GenerationError
+from podcast_rag.evaluation.fixture import build_evaluation_fixture
 from podcast_rag.generation.grounding import cited_items
 from podcast_rag.indexing.chunking import chunk_transcript
 from podcast_rag.smoke import build_smoke_fixture, main
@@ -166,3 +167,68 @@ def test_smoke_fixture_is_deterministic() -> None:
 
     with pytest.raises(ValueError, match="segment_count"):
         build_smoke_fixture(0)
+
+
+def test_smoke_full_context_evaluation_fixture(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    set_credentials(monkeypatch)
+    fixture = build_evaluation_fixture(12)
+    chunk = chunk_transcript(fixture.episode, fixture.document)[0]
+    guide = make_guide(chunk, fixture.episode)
+    for _, _, citations in cited_items(guide):
+        for citation in citations:
+            citation.start_ms = chunk.start_ms
+            citation.end_ms = chunk.end_ms
+            citation.quote = chunk.text
+    client = FakeClient(guide.model_dump_json())
+
+    result = main(
+        arguments(
+            tmp_path / "output",
+            "--segments",
+            "12",
+            "--fixture",
+            "evaluation",
+            "--full-context",
+            "--yes",
+        ),
+        client_factory=lambda settings: client,
+    )
+
+    assert result == 0
+    assert client.calls == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["verified"] is True
+    assert payload["fixture"] == "evaluation"
+    assert payload["full_context"] is True
+
+
+def test_smoke_full_context_overflow_before_client(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    set_credentials(monkeypatch)
+    monkeypatch.setenv("PODCAST_RAG_MAX_CONTEXT_CHARS", "1")
+
+    def fail_factory(settings: Any) -> FakeClient:
+        raise AssertionError("Client must not be created")
+
+    result = main(
+        arguments(
+            tmp_path / "output",
+            "--segments",
+            "12",
+            "--fixture",
+            "evaluation",
+            "--full-context",
+            "--yes",
+        ),
+        client_factory=fail_factory,
+    )
+
+    assert result == 1
+    assert "CONTEXT_BUDGET_EXCEEDED" in capsys.readouterr().err

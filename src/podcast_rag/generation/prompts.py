@@ -1,12 +1,8 @@
 import json
 from dataclasses import dataclass
 
-from podcast_rag.contracts import (
-    EpisodeRef,
-    EpisodeStudyGuide,
-    RetrievedChunk,
-    format_timestamp,
-)
+from podcast_rag.contracts import EpisodeRef, EpisodeStudyGuide, RetrievedChunk
+from podcast_rag.generation.context import format_chunk_context
 
 SYSTEM_PROMPT = """You create study materials using zero outside knowledge.
 Use only the retrieved transcript context supplied by the user. Never add definitions,
@@ -22,6 +18,9 @@ marker [NOT IN TRANSCRIPT] instead of extrapolating. If hosts or guests contradi
 other, preserve both positions with their respective citations; do not resolve the conflict.
 For host-unique framing, quote or closely paraphrase the host's exact analogy, mental model,
 or method rather than substituting a generic textbook definition.
+For each concept, explain only relationships or functioning explicitly supported by the
+retrieved context. Never substitute a generic definition; if the context does not support
+an explanation, add an abstention instead.
 
 Return one JSON object matching the supplied EpisodeStudyGuide schema. Do not use Markdown
 fences or add fields. Do not emit an empty guide: include grounded content or abstentions.
@@ -41,19 +40,7 @@ def build_prompts(
     topics: list[str] | None,
     transcript_sha256: str,
 ) -> PromptBundle:
-    context = "\n\n".join(
-        "\n".join(
-            (
-                f"CHUNK ID: {item.chunk.chunk_id}",
-                f"TIMESTAMP: {format_timestamp(item.chunk.start_ms)}"
-                f"--{format_timestamp(item.chunk.end_ms)}",
-                f"SPEAKERS: {', '.join(item.chunk.speakers) or 'unspecified'}",
-                "TRANSCRIPT:",
-                item.chunk.text,
-            )
-        )
-        for item in retrieved
-    )
+    context = format_chunk_context([item.chunk for item in retrieved])
     requested_topics = ", ".join(topics) if topics else "All major points in the context"
     schema = json.dumps(EpisodeStudyGuide.model_json_schema(), sort_keys=True)
     user = f"""Episode GUID: {episode.guid}

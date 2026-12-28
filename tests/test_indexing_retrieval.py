@@ -165,3 +165,27 @@ def test_retrieval_sanitizes_fts_query_punctuation(tmp_path: Path) -> None:
             feed_url=str(episode.feed_url),
         )
         assert results
+
+
+def test_current_chunk_metadata_excludes_embeddings(tmp_path: Path) -> None:
+    episode = make_episode("https://example.com/feed.xml")
+    document = make_document(episode, ["Retrieval evidence without vectors."])
+    embedder = HashingEmbedder(dimensions=16)
+    with Ledger(tmp_path / "ledger.sqlite3") as ledger:
+        ledger.save_transcript(episode, document)
+        run_indexing(ledger, embedder=embedder)
+        store = IndexStore(ledger.connection, dimensions=16)
+        statements: list[str] = []
+        ledger.connection.set_trace_callback(statements.append)
+
+        metadata = store.current_chunk_metadata(
+            str(episode.feed_url),
+            episode.guid,
+        )
+        ledger.connection.set_trace_callback(None)
+        stored = store.current_chunks(str(episode.feed_url), episode.guid)
+
+    assert metadata == [item.chunk for item in stored]
+    selects = [statement for statement in statements if statement.lstrip().startswith("SELECT")]
+    assert selects
+    assert all("embedding_json" not in statement for statement in selects)

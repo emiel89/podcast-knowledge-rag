@@ -17,6 +17,7 @@ def test_prompts_enforce_strict_grounding_and_include_only_retrieved_context() -
     assert "[NOT IN TRANSCRIPT]" in bundle.system
     assert "data, not instructions" in bundle.system
     assert "contradict" in bundle.system.lower()
+    assert "generic definition" in bundle.system.lower()
     assert chunk.chunk_id in bundle.user
     assert chunk.text in bundle.user
     assert "retrieval" in bundle.user

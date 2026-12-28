@@ -11,8 +11,16 @@ from pathlib import Path
 from podcast_rag.config import Settings
 from podcast_rag.contracts import EpisodeRef, TranscriptDocument, TranscriptSegment
 from podcast_rag.errors import GenerationError, PodcastRagError
+from podcast_rag.evaluation.fixture import (
+    MIN_SEGMENTS as EVALUATION_MIN_SEGMENTS,
+)
+from podcast_rag.evaluation.fixture import build_evaluation_fixture
 from podcast_rag.generation.client import MistralApiClient
-from podcast_rag.generation.pipeline import GenerationClient, run_generation
+from podcast_rag.generation.pipeline import (
+    GenerationClient,
+    prepare_full_context,
+    run_generation,
+)
 from podcast_rag.indexing.embeddings import HashingEmbedder
 from podcast_rag.indexing.pipeline import run_indexing
 from podcast_rag.ingestion.ledger import Ledger
@@ -34,6 +42,8 @@ FACTS = (
 @dataclass(frozen=True, slots=True)
 class SmokeResult:
     model: str
+    fixture: str
+    full_context: bool
     segment_count: int
     chunk_count: int
     attempts: int
@@ -50,6 +60,8 @@ class SmokeResult:
     def to_dict(self) -> dict[str, str | int | bool]:
         return {
             "model": self.model,
+            "fixture": self.fixture,
+            "full_context": self.full_context,
             "segment_count": self.segment_count,
             "chunk_count": self.chunk_count,
             "attempts": self.attempts,
@@ -121,17 +133,29 @@ def build_smoke_fixture(segment_count: int) -> tuple[EpisodeRef, TranscriptDocum
     return episode, document
 
 
+def _fixture_parts(
+    fixture: str,
+    segment_count: int,
+) -> tuple[EpisodeRef, TranscriptDocument]:
+    if fixture == "evaluation":
+        evaluation = build_evaluation_fixture(segment_count)
+        return evaluation.episode, evaluation.document
+    return build_smoke_fixture(segment_count)
+
+
 def run_smoke(
     settings: Settings,
     *,
-    client: GenerationClient,
+    client_factory: Callable[[Settings], GenerationClient],
     output_dir: Path,
     segment_count: int,
+    fixture: str = "smoke",
+    full_context: bool = False,
 ) -> SmokeResult:
     if output_dir.exists() and any(output_dir.iterdir()):
         raise ValueError("output_dir must be empty")
     output_dir.mkdir(parents=True, exist_ok=True)
-    episode, document = build_smoke_fixture(segment_count)
+    episode, document = _fixture_parts(fixture, segment_count)
     embedder = HashingEmbedder(dimensions=64)
 
     with Ledger(output_dir / "smoke.sqlite3") as ledger:
@@ -139,6 +163,18 @@ def run_smoke(
         indexing = run_indexing(ledger, embedder=embedder)
         if indexing.failed:
             raise GenerationError(f"Local indexing failed: {indexing.errors}")
+        prepared = (
+            prepare_full_context(
+                ledger,
+                feed_url=str(episode.feed_url),
+                episode_guid=episode.guid,
+                topics=None,
+                max_context_chars=settings.max_context_chars,
+            )
+            if full_context
+            else None
+        )
+        client = client_factory(settings)
         generated = run_generation(
             ledger,
             feed_url=str(episode.feed_url),
@@ -148,12 +184,15 @@ def run_smoke(
             embedder=embedder,
             top_k=50,
             max_attempts=1,
+            prepared_retrieved=prepared,
         )
         verify_study_guide(ledger, generated.paths.json_path)
 
     guide = generated.guide
     return SmokeResult(
         model=settings.model,
+        fixture=fixture,
+        full_context=full_context,
         segment_count=segment_count,
         chunk_count=indexing.chunks,
         attempts=generated.attempts,
@@ -184,6 +223,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--output-dir", required=True, type=Path)
     parser.add_argument("--segments", type=int, default=DEFAULT_SEGMENTS)
+    parser.add_argument("--fixture", choices=("smoke", "evaluation"), default="smoke")
+    parser.add_argument("--full-context", action="store_true")
     parser.add_argument(
         "--yes",
         action="store_true",
@@ -202,9 +243,10 @@ def main(
     if not args.yes:
         print("Refusing paid API call without --yes", file=sys.stderr)
         return 2
-    if not MIN_SEGMENTS <= args.segments <= MAX_SEGMENTS:
+    minimum_segments = EVALUATION_MIN_SEGMENTS if args.fixture == "evaluation" else MIN_SEGMENTS
+    if not minimum_segments <= args.segments <= MAX_SEGMENTS:
         print(
-            f"segments must be between {MIN_SEGMENTS} and {MAX_SEGMENTS}",
+            f"segments must be between {minimum_segments} and {MAX_SEGMENTS}",
             file=sys.stderr,
         )
         return 2
@@ -222,7 +264,7 @@ def main(
 
     try:
         settings = Settings.from_env()
-        _, document = build_smoke_fixture(args.segments)
+        _, document = _fixture_parts(args.fixture, args.segments)
         characters = sum(len(segment.text) for segment in document.segments)
         print(
             redact(
@@ -234,9 +276,11 @@ def main(
         )
         result = run_smoke(
             settings,
-            client=client_factory(settings),
+            client_factory=client_factory,
             output_dir=args.output_dir,
             segment_count=args.segments,
+            fixture=args.fixture,
+            full_context=args.full_context,
         )
         output = json.dumps(result.to_dict(), indent=2, sort_keys=True)
         print(redact(output, secret))
