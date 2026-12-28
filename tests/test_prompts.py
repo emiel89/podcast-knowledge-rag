@@ -24,3 +24,20 @@ def test_prompts_enforce_strict_grounding_and_include_only_retrieved_context() -
     assert episode.title in bundle.user
     assert f"Transcript SHA-256: {chunk.transcript_sha256}" in bundle.user
     assert "never invent identifiers or hashes" in bundle.user
+
+
+def test_prompts_require_citation_tags_to_be_final_characters() -> None:
+    chunk = make_chunk()
+    bundle = build_prompts(
+        make_episode(),
+        retrieved=[make_retrieved(chunk)],
+        topics=None,
+        transcript_sha256=chunk.transcript_sha256,
+    )
+
+    assert "final characters" in bundle.system
+    assert "trailing punctuation" in bundle.system
+    assert "explanation.text" in bundle.system
+    assert "flashcard back" in bundle.system
+    assert "quiz answer_key" in bundle.system
+    assert "number and order" in bundle.system

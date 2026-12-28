@@ -5,6 +5,11 @@ from typing import Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, model_validator
 
 INLINE_CITATION_PATTERN = re.compile(r"\[([A-Za-z0-9_-]+) \| (\d{2,}:\d{2}:\d{2})\]")
+CITATION_TERMINATION_DESCRIPTION = (
+    "Supported text with inline citation tags as the final characters; "
+    "no trailing punctuation or prose. Tags must match the citations array "
+    "in number and order."
+)
 
 
 class StrictModel(BaseModel):
@@ -60,7 +65,7 @@ def validate_inline_citations(text: str, citations: list[Citation]) -> None:
 
 
 class CitedText(StrictModel):
-    text: str = Field(min_length=1)
+    text: str = Field(min_length=1, description=CITATION_TERMINATION_DESCRIPTION)
     citations: list[Citation] = Field(min_length=1)
 
     @model_validator(mode="after")
@@ -72,7 +77,7 @@ class CitedText(StrictModel):
 class Flashcard(StrictModel):
     card_type: Literal["qa", "cloze"]
     front: str = Field(min_length=1)
-    back: str = Field(min_length=1)
+    back: str = Field(min_length=1, description=CITATION_TERMINATION_DESCRIPTION)
     citations: list[Citation] = Field(min_length=1)
 
     @model_validator(mode="after")
@@ -88,7 +93,7 @@ class QuizItem(StrictModel):
     question: str = Field(min_length=1)
     options: list[str] | None = None
     correct_option: int | None = None
-    answer_key: str = Field(min_length=1)
+    answer_key: str = Field(min_length=1, description=CITATION_TERMINATION_DESCRIPTION)
     citations: list[Citation] = Field(min_length=1)
 
     @model_validator(mode="after")

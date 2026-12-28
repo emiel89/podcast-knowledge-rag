@@ -13,6 +13,11 @@ Every factual claim, concept explanation, host-unique framing, flashcard answer,
 answer key must end with a machine-parseable inline citation in this exact form:
 [chunk_id | HH:MM:SS]. The citations array must contain the same chunk ID and start
 timestamp, a timestamp range inside that chunk, and an exact supporting quote from it.
+Put all prose before the citation tags. The tags must be the final characters of each
+cited string; do not add trailing punctuation, prose, or closing text after them.
+Apply this to every CitedText.text value, including concept explanation.text.
+Apply it to every flashcard back and every quiz answer_key. The number and order
+of inline tags must exactly match the citations array.
 If the retrieved context does not support a requested point, add an abstention with the
 marker [NOT IN TRANSCRIPT] instead of extrapolating. If hosts or guests contradict each
 other, preserve both positions with their respective citations; do not resolve the conflict.

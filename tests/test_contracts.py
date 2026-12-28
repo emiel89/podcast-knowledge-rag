@@ -3,7 +3,14 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from podcast_rag.contracts import Citation, CitedText, Flashcard, QuizItem, TranscriptSegment
+from podcast_rag.contracts import (
+    Citation,
+    CitedText,
+    EpisodeStudyGuide,
+    Flashcard,
+    QuizItem,
+    TranscriptSegment,
+)
 
 
 def make_citation() -> Citation:
@@ -45,6 +52,14 @@ def test_cited_text_requires_matching_inline_citation() -> None:
     assert parsed.citations[0].chunk_id == "chunk-1"
 
 
+def test_cited_text_rejects_prose_after_inline_citation() -> None:
+    with pytest.raises(ValidationError, match="end with inline citation tags"):
+        CitedText(
+            text="A claim [chunk-1 | 00:01:05]. Extra prose",
+            citations=[make_citation()],
+        )
+
+
 def test_flashcard_answer_requires_inline_citation() -> None:
     with pytest.raises(ValidationError, match="inline citation"):
         Flashcard(
@@ -61,6 +76,16 @@ def test_flashcard_answer_requires_inline_citation() -> None:
         citations=[make_citation()],
     )
     assert parsed.front == "What is stated?"
+
+
+def test_flashcard_rejects_prose_after_inline_citation() -> None:
+    with pytest.raises(ValidationError, match="end with inline citation tags"):
+        Flashcard(
+            card_type="qa",
+            front="What is stated?",
+            back="An answer [chunk-1 | 00:01:05]. Extra prose",
+            citations=[make_citation()],
+        )
 
 
 def test_cloze_flashcard_requires_cloze_marker() -> None:
@@ -115,6 +140,33 @@ def test_short_answer_quiz_rejects_multiple_choice_fields() -> None:
         )
     )
     assert parsed.kind == "short_answer"
+
+
+def test_quiz_rejects_prose_after_inline_citation() -> None:
+    with pytest.raises(ValidationError, match="end with inline citation tags"):
+        QuizItem.model_validate(
+            quiz_data(
+                kind="short_answer",
+                options=None,
+                correct_option=None,
+                answer_key="First [chunk-1 | 00:01:05]. Extra prose",
+            )
+        )
+
+
+def test_citation_schema_describes_final_tags() -> None:
+    definitions = EpisodeStudyGuide.model_json_schema()["$defs"]
+    fields = (
+        ("CitedText", "text"),
+        ("Flashcard", "back"),
+        ("QuizItem", "answer_key"),
+    )
+
+    for model_name, field_name in fields:
+        description = definitions[model_name]["properties"][field_name].get("description", "")
+        assert "final characters" in description
+        assert "no trailing punctuation or prose" in description
+        assert "number and order" in description
 
 
 def test_models_reject_extra_fields() -> None:
