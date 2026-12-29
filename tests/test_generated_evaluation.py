@@ -157,6 +157,33 @@ def test_generated_evaluation_passes_and_reports_quality_metrics() -> None:
     assert all(region.coverage_pct == 100 for region in evaluated.generated_regions)
 
 
+def test_generated_evaluation_allows_omitted_final_period_before_citations() -> None:
+    fixture = build_evaluation_fixture(12)
+    report, chunks = make_context_report(fixture)
+    guide = make_generated_guide(fixture)
+    for major_point in guide.summary.major_points:
+        major_point.text = major_point.text.replace(". [", " [")
+    for concept in guide.summary.concepts:
+        concept.explanation.text = concept.explanation.text.replace(". [", " [")
+    for entry in guide.host_framing.entries:
+        entry.framing.text = entry.framing.text.replace(". [", " [")
+    for flashcard in guide.active_recall.flashcards:
+        flashcard.back = flashcard.back.replace(". [", " [")
+    for quiz_item in guide.active_recall.quiz_items:
+        quiz_item.answer_key = quiz_item.answer_key.replace(". [", " [")
+
+    evaluated = evaluate_generated_guide(
+        report,
+        fixture=fixture,
+        chunks=chunks,
+        guide=guide,
+    )
+
+    assert evaluated.validation_status == "passed"
+    assert evaluated.generated_covered_fact_ids == [fact.fact_id for fact in fixture.facts]
+    assert evaluated.generated_missing_fact_ids == []
+
+
 def test_generated_evaluation_fails_insufficient_quiz_mix() -> None:
     fixture = build_evaluation_fixture(12)
     report, chunks = make_context_report(fixture)

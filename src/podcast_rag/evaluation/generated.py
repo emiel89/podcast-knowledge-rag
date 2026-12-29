@@ -56,7 +56,7 @@ def _fact_coverage(
     chunk_by_id = {chunk.chunk_id: chunk for chunk in chunks}
     covered: set[str] = set()
     for fact in fixture.facts:
-        normalized_fact = normalized_space(fact.text)
+        normalized_fact = normalized_space(fact.text).removesuffix(".")
         for _, text, citations in items:
             if normalized_fact not in normalized_space(text):
                 continue

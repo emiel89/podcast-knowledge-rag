@@ -133,7 +133,7 @@ uv run podcast-rag-evaluate \
   --guide ./mistral-full-context-120-fixed/evaluation-episode-68b43e3739.json
 ```
 
-The updated `evaluation-report.json` adds `validation_status`, generated fact coverage overall and per region, expected abstention coverage, quiz/flashcard type counts, citation counts, bounded validation errors, and `mean_concept_quote_token_overlap`. The last metric is a lexical similarity signal between concept explanations and their supporting quotes, not a semantic quality score. Invalid guides produce exit status 2 while still writing the report. `--guide` cannot be combined with `--map-reduce`; actual API usage remains `null` unless separately supplied by a future usage-reporting integration.
+The updated `evaluation-report.json` adds `validation_status`, generated fact coverage overall and per region, expected abstention coverage, quiz/flashcard type counts, citation counts, bounded validation errors, and `mean_concept_quote_token_overlap`. The last metric is a lexical similarity signal between concept explanations and their supporting quotes, not a semantic quality score. Fact matching treats one sentence-final period before an inline citation as optional; all other text and citation requirements remain exact. Invalid guides produce exit status 2 while still writing the report. `--guide` cannot be combined with `--map-reduce`; actual API usage remains `null` unless separately supplied by a future usage-reporting integration.
 
 ### Offline map-reduce planning
 
