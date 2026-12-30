@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-from podcast_rag.contracts import EpisodeStudyGuide
+from podcast_rag.contracts import Abstention, EpisodeStudyGuide
 from podcast_rag.generation.exporters import export_stem, export_study_guide
 from tests.grounding_helpers import make_chunk, make_episode, make_guide
 
@@ -36,6 +36,36 @@ def test_export_creates_all_study_formats(tmp_path: Path) -> None:
     anki_rows = paths.anki_path.read_text().splitlines()
     assert len(anki_rows) == 1
     assert len(anki_rows[0].split("\t")) == 2
+
+
+def test_markdown_export_prints_abstention_marker_once(tmp_path: Path) -> None:
+    guide = make_guide(make_chunk(), make_episode())
+    guide.abstentions = [
+        Abstention(
+            topic="Repeated marker",
+            reason="[NOT IN TRANSCRIPT] No supporting retrieved context",
+        ),
+        Abstention(topic="Separate marker", reason="No supporting retrieved context"),
+        Abstention(topic="Marker only", reason="[NOT IN TRANSCRIPT]"),
+    ]
+
+    paths = export_study_guide(guide, tmp_path)
+    markdown = paths.markdown_path.read_text()
+    lines = {
+        item.topic: next(line for line in markdown.splitlines() if f"**{item.topic}**" in line)
+        for item in guide.abstentions
+    }
+
+    assert lines["Repeated marker"] == (
+        "- **Repeated marker**: [NOT IN TRANSCRIPT] — No supporting retrieved context"
+    )
+    assert lines["Separate marker"] == (
+        "- **Separate marker**: [NOT IN TRANSCRIPT] — No supporting retrieved context"
+    )
+    assert lines["Marker only"] == "- **Marker only**: [NOT IN TRANSCRIPT]"
+    assert all(line.count("[NOT IN TRANSCRIPT]") == 1 for line in lines.values())
+    exported = EpisodeStudyGuide.model_validate_json(paths.json_path.read_text())
+    assert exported.abstentions == guide.abstentions
 
 
 def test_export_stem_blocks_path_traversal() -> None:

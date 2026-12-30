@@ -54,7 +54,12 @@ def markdown_export(guide: EpisodeStudyGuide) -> str:
             lines.append(f"   {option_index}. {option}")
         lines.append(f"   **Answer:** {item.answer_key}")
     lines.extend(("", "## Abstentions", ""))
-    lines.extend(f"- **{item.topic}**: {item.marker} — {item.reason}" for item in guide.abstentions)
+    for abstention in guide.abstentions:
+        reason = abstention.reason.strip()
+        if reason.startswith(abstention.marker):
+            reason = reason[len(abstention.marker) :].lstrip()
+        suffix = f" — {reason}" if reason else ""
+        lines.append(f"- **{abstention.topic}**: {abstention.marker}{suffix}")
     return "\n".join(lines).rstrip() + "\n"
 
 
