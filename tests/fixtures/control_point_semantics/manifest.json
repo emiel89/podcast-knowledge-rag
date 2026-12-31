@@ -1,0 +1,111 @@
+[
+  {
+    "schema_version": 1,
+    "fixture_id": "two_independent_host_analogies",
+    "transcript_file": "control_point_semantics/two_independent_host_analogies.txt",
+    "hosts": ["Alice", "Bob"],
+    "frames": [
+      {
+        "quote": "Alice compares evidence selection to a filter that keeps only supported claims.",
+        "speaker": "Alice",
+        "label": "independent_analogy"
+      },
+      {
+        "quote": "Bob compares source checking to a compass that shows whether a claim points toward evidence.",
+        "speaker": "Bob",
+        "label": "independent_analogy"
+      }
+    ],
+    "expected_independent_hosts": ["Alice", "Bob"],
+    "expected_outcome": "pass"
+  },
+  {
+    "schema_version": 1,
+    "fixture_id": "extension_without_independent_bob",
+    "transcript_file": "control_point_semantics/extension_without_independent_bob.txt",
+    "hosts": ["Alice", "Bob"],
+    "frames": [
+      {
+        "quote": "Alice compares evidence selection to a filter that keeps only supported claims.",
+        "speaker": "Alice",
+        "label": "independent_analogy"
+      },
+      {
+        "quote": "The filter can be cleaned when new evidence arrives, but it still keeps only supported claims.",
+        "speaker": "Bob",
+        "label": "analogy_extension"
+      }
+    ],
+    "expected_independent_hosts": ["Alice"],
+    "expected_outcome": "host_coverage_error"
+  },
+  {
+    "schema_version": 1,
+    "fixture_id": "reaction_only",
+    "transcript_file": "control_point_semantics/reaction_only.txt",
+    "hosts": ["Alice", "Bob"],
+    "frames": [
+      {
+        "quote": "Alice compares evidence selection to a filter that keeps only supported claims.",
+        "speaker": "Alice",
+        "label": "independent_analogy"
+      },
+      {
+        "quote": "Oh, I like that analogy.",
+        "speaker": "Bob",
+        "label": "reaction"
+      }
+    ],
+    "expected_independent_hosts": ["Alice"],
+    "expected_outcome": "host_coverage_error"
+  },
+  {
+    "schema_version": 1,
+    "fixture_id": "mental_model_not_analogy",
+    "transcript_file": "control_point_semantics/mental_model_not_analogy.txt",
+    "hosts": ["Alice", "Bob"],
+    "frames": [
+      {
+        "quote": "Alice compares evidence selection to a filter that keeps only supported claims.",
+        "speaker": "Alice",
+        "label": "independent_analogy"
+      },
+      {
+        "quote": "Bob uses a checklist that compares every claim with its source timestamp.",
+        "speaker": "Bob",
+        "label": "mental_model"
+      }
+    ],
+    "expected_independent_hosts": ["Alice"],
+    "expected_outcome": "pass"
+  },
+  {
+    "schema_version": 1,
+    "fixture_id": "two_same_host_analogies",
+    "transcript_file": "control_point_semantics/two_same_host_analogies.txt",
+    "hosts": ["Alice", "Bob"],
+    "frames": [
+      {
+        "quote": "Alice compares evidence selection to a filter that keeps only supported claims.",
+        "speaker": "Alice",
+        "label": "independent_analogy"
+      },
+      {
+        "quote": "Alice compares timestamp checking to a compass that keeps a claim oriented toward its source.",
+        "speaker": "Alice",
+        "label": "independent_analogy"
+      }
+    ],
+    "expected_independent_hosts": ["Alice"],
+    "expected_outcome": "host_coverage_error"
+  },
+  {
+    "schema_version": 1,
+    "fixture_id": "no_supported_analogy",
+    "transcript_file": "control_point_semantics/no_supported_analogy.txt",
+    "hosts": ["Alice", "Bob"],
+    "frames": [],
+    "expected_independent_hosts": [],
+    "expected_outcome": "no_supported_analogy"
+  }
+]
