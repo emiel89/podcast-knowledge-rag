@@ -14,6 +14,14 @@ CUE_TIMING_PATTERN = re.compile(r"^\s*(\S+)\s+-->\s+(\S+)(?:\s+.*)?$")
 VOICE_PATTERN = re.compile(r"<v(?:\.[^\s>]+)?\s+([^>]+)>", re.IGNORECASE)
 TAG_PATTERN = re.compile(r"<[^>]+>")
 SPEAKER_PATTERN = re.compile(r"^([^:]{1,100}):\s+(.+)$", re.DOTALL)
+CLOCK_PATTERN = re.compile(r"^(?:(\d+):)?(\d+):(\d{2})$")
+TIMED_TEXT_MARKER_PATTERN = re.compile(r"^\[[^\]\r\n]{1,100}\](?:\s*\(|\s+\d+:\d{2})")
+TIMED_TEXT_PATTERN = re.compile(
+    r"^\[([^\]\r\n]{1,100})\]\s*"
+    r"\((\d+:\d{2}(?::\d{2})?)\s*-\s*(\d+:\d{2}(?::\d{2})?)\)"
+    r"[ \t]*(?:\r?\n)?(.*)$",
+    re.DOTALL,
+)
 
 
 def timestamp_milliseconds(raw_value: str) -> int:
@@ -139,8 +147,64 @@ def parse_json_segments(text: str) -> list[TranscriptSegment]:
     return segments
 
 
+def clock_milliseconds(raw_value: str) -> int:
+    match = CLOCK_PATTERN.fullmatch(raw_value.strip())
+    if match is None:
+        raise InputFormatError(f"Invalid timed TXT timestamp: {raw_value}")
+    hours_raw, minutes_raw, seconds_raw = match.groups()
+    hours = int(hours_raw or 0)
+    minutes = int(minutes_raw)
+    seconds = int(seconds_raw)
+    if seconds >= 60 or (hours_raw is not None and minutes >= 60):
+        raise InputFormatError(f"Invalid timed TXT timestamp: {raw_value}")
+    return (hours * 3600 + minutes * 60 + seconds) * 1000
+
+
+def timed_text_content(raw_text: str) -> str:
+    text = " ".join(line.strip() for line in raw_text.splitlines()).strip()
+    return html.unescape(TAG_PATTERN.sub("", text)).strip()
+
+
+def parse_timed_text_segments(paragraphs: list[str]) -> list[TranscriptSegment]:
+    segments: list[TranscriptSegment] = []
+    for paragraph in paragraphs:
+        candidate = paragraph.strip()
+        match = TIMED_TEXT_PATTERN.fullmatch(candidate)
+        if match is None:
+            if TIMED_TEXT_MARKER_PATTERN.match(candidate):
+                raise InputFormatError("Invalid timed TXT marker")
+            if not segments:
+                raise InputFormatError("Timed TXT continuation appears before the first segment")
+            continuation = timed_text_content(paragraph)
+            if continuation:
+                segments[-1].text = f"{segments[-1].text} {continuation}".strip()
+            continue
+
+        speaker, start_raw, end_raw, raw_text = match.groups()
+        start_ms = clock_milliseconds(start_raw)
+        end_ms = clock_milliseconds(end_raw)
+        if end_ms < start_ms:
+            raise InputFormatError("Timed TXT segment ends before it starts")
+        segment_text = timed_text_content(raw_text)
+        if not segment_text:
+            raise InputFormatError("Timed TXT segment contains no text")
+        segments.append(
+            TranscriptSegment(
+                start_ms=start_ms,
+                end_ms=end_ms,
+                speaker=speaker.strip(),
+                text=segment_text,
+            )
+        )
+    if not segments:
+        raise InputFormatError("Timed TXT transcript contains no segments")
+    return segments
+
+
 def parse_text_segments(text: str) -> list[TranscriptSegment]:
     paragraphs = re.split(r"\n\s*\n", text.strip())
+    if any(TIMED_TEXT_MARKER_PATTERN.match(paragraph.lstrip()) for paragraph in paragraphs):
+        return parse_timed_text_segments(paragraphs)
     segments: list[TranscriptSegment] = []
     for paragraph in paragraphs:
         speaker, paragraph_text = speaker_and_text(paragraph)

@@ -33,6 +33,8 @@ uv run podcast-rag ingestion --opml feeds.opml --db podcast_rag.sqlite3
 uv run podcast-rag indexing --db podcast_rag.sqlite3
 ```
 
+TXT ingestion accepts plain paragraphs and timed Transistor blocks such as `[Speaker] (M:SS - M:SS)`, including `H:MM:SS` ranges and untimed continuation paragraphs. Malformed timed input fails loudly.
+
 Inspect ranked context before generation:
 
 ```bash

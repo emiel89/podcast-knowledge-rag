@@ -25,6 +25,19 @@ def parse_fixture(
     )
 
 
+def parse_txt(content: str) -> TranscriptDocument:
+    ref = TranscriptRef(
+        url="https://example.com/transcript.txt",
+        format="txt",
+        source="podcast_ns",
+    )
+    return parse_transcript(
+        content.encode(),
+        episode_guid="episode-1",
+        ref=ref,
+    )
+
+
 def test_parse_srt_preserves_timestamps_and_speakers() -> None:
     document = parse_fixture("episode-1.srt", "srt")
 
@@ -64,6 +77,41 @@ def test_parse_txt_uses_paragraphs_when_timestamps_are_unavailable() -> None:
     assert document.segments[0].speaker == "Alice"
     assert document.segments[0].start_ms == 0
     assert document.segments[1].text == "Second paragraph without a speaker."
+
+
+def test_parse_txt_supports_bracketed_speakers_and_time_ranges() -> None:
+    document = parse_txt(
+        "[Kristin] (0:00 - 0:09)\n"
+        "First answer.\n\n"
+        "Continuation without a timestamp.\n\n"
+        "[Regina] (1:02:03 - 1:02:05)\n"
+        "Second answer.\n"
+    )
+
+    assert len(document.segments) == 2
+    first, second = document.segments
+    assert first.speaker == "Kristin"
+    assert first.start_ms == 0
+    assert first.end_ms == 9_000
+    assert first.text == "First answer. Continuation without a timestamp."
+    assert second.speaker == "Regina"
+    assert second.start_ms == 3_723_000
+    assert second.end_ms == 3_725_000
+    assert second.text == "Second answer."
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "[Kristin] (0:00 - 0:99)\nInvalid seconds.",
+        "[Kristin] (0:10 - 0:09)\nEnd before start.",
+        "[Kristin] 0:00 - 0:09\nMalformed marker.",
+        "Continuation first.\n\n[Kristin] (0:00 - 0:09)\nValid marker.",
+    ],
+)
+def test_parse_txt_rejects_malformed_timed_content(content: str) -> None:
+    with pytest.raises(InputFormatError):
+        parse_txt(content)
 
 
 def test_parse_transcript_rejects_empty_or_malformed_content() -> None:
