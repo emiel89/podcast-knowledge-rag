@@ -17,6 +17,7 @@ from podcast_rag.evaluation.fixture import build_evaluation_fixture
 from podcast_rag.generation import control_points
 from podcast_rag.generation.control_points import (
     ControlPointCandidates,
+    ControlPointFactGroups,
     ControlPointPlan,
     UnsupportedTopicCandidate,
     build_control_point_plan,
@@ -74,20 +75,16 @@ def make_candidates(
     fixture: EvaluationFixture,
 ) -> ControlPointCandidates:
     facts_by_id = {fact.fact_id: fact for fact in fixture.facts}
-    fact_ids = [
-        "begin-host-retrieval",
-        "begin-alpha",
-        "middle-host-checklist",
-        "middle-conflict-alice",
-        "end-epsilon",
-        "end-zeta",
-        "begin-beta",
-        "middle-evidence-marker",
-    ]
-    facts = [
-        make_cited(facts_by_id[fact_id].text, facts_by_id[fact_id].text, plan.chunks)
-        for fact_id in fact_ids
-    ]
+    begin_ids = ["begin-host-retrieval", "begin-alpha", "begin-beta"]
+    middle_ids = ["middle-host-checklist", "middle-conflict-alice", "middle-evidence-marker"]
+    end_ids = ["end-epsilon", "end-zeta"]
+
+    def facts_for(fact_ids: list[str]) -> list[CitedText]:
+        return [
+            make_cited(facts_by_id[fact_id].text, facts_by_id[fact_id].text, plan.chunks)
+            for fact_id in fact_ids
+        ]
+
     alice = facts_by_id["begin-host-retrieval"]
     bob = facts_by_id["middle-host-checklist"]
     evidence = facts_by_id["end-zeta"]
@@ -96,7 +93,11 @@ def make_candidates(
         feed_url=plan.episode.feed_url,
         episode_title=plan.episode.title,
         transcript_sha256=plan.transcript_sha256,
-        facts=facts,
+        facts=ControlPointFactGroups(
+            begin=facts_for(begin_ids),
+            middle=facts_for(middle_ids),
+            end=facts_for(end_ids),
+        ),
         analogies=[
             HostFraming(
                 host="Alice",
@@ -184,6 +185,13 @@ def test_plan_builds_full_context_prompt_with_host_mapping(tmp_path: Path) -> No
     assert "2 host analogies" in plan.prompts.system
     assert fixture.abstention_topics[0] in plan.prompts.user
     assert "mistral_candidate_not_independent_ground_truth" in plan.prompts.user
+    assert "ORDINAL: 0" in plan.prompts.user
+    assert "REGION: begin" in plan.prompts.user
+    assert "REGION: middle" in plan.prompts.user
+    assert "REGION: end" in plan.prompts.user
+    assert "facts.begin" in plan.prompts.user
+    assert "facts.middle" in plan.prompts.user
+    assert "facts.end" in plan.prompts.user
 
 
 def test_host_labels_use_unique_first_names_and_reject_ambiguity(tmp_path: Path) -> None:
@@ -215,26 +223,27 @@ def test_control_point_grounding_rejects_stale_hash_and_bad_quotes(tmp_path: Pat
         validate_control_point_grounding(stale, plan)
 
     bad_quote = make_candidates(plan, fixture)
-    bad_quote.facts[0].citations[0].quote = "Quote not present in the chunk"
+    bad_quote.facts.begin[0].citations[0].quote = "Quote not present in the chunk"
     with pytest.raises(GroundingError, match="quote"):
         validate_control_point_grounding(bad_quote, plan)
 
 
-def test_control_point_grounding_requires_region_spread_and_unique_facts(
+def test_control_point_grounding_requires_unique_facts_and_region_groups(
     tmp_path: Path,
 ) -> None:
     fixture, database_path = indexed_fixture(tmp_path)
     plan = make_plan(database_path, fixture)
 
     duplicate = make_candidates(plan, fixture)
-    duplicate.facts[1] = duplicate.facts[0].model_copy(deep=True)
+    duplicate.facts.begin[1] = duplicate.facts.begin[0].model_copy(deep=True)
     with pytest.raises(GroundingError, match="distinct"):
         validate_control_point_grounding(duplicate, plan)
 
-    imbalanced = make_candidates(plan, fixture)
-    imbalanced.facts = [make_cited(fact.text, fact.text, plan.chunks) for fact in fixture.facts[:8]]
+    wrong_region = make_candidates(plan, fixture)
+    end_fact = next(fact for fact in fixture.facts if fact.fact_id == "end-epsilon")
+    wrong_region.facts.begin[0] = make_cited(end_fact.text, end_fact.text, plan.chunks)
     with pytest.raises(GroundingError, match="region"):
-        validate_control_point_grounding(imbalanced, plan)
+        validate_control_point_grounding(wrong_region, plan)
 
 
 def test_control_point_grounding_requires_exact_evidence_and_host_mapping(
@@ -244,15 +253,15 @@ def test_control_point_grounding_requires_exact_evidence_and_host_mapping(
     plan = make_plan(database_path, fixture)
 
     paraphrase = make_candidates(plan, fixture)
-    original = paraphrase.facts[0].text
-    paraphrase.facts[0].text = f"Paraphrase {original[original.rfind('[') :]}"
+    original = paraphrase.facts.begin[0].text
+    paraphrase.facts.begin[0].text = f"Paraphrase {original[original.rfind('[') :]}"
     with pytest.raises(GroundingError, match="copied exactly"):
         validate_control_point_grounding(paraphrase, plan)
 
     addition = make_candidates(plan, fixture)
-    original = addition.facts[0].text
+    original = addition.facts.begin[0].text
     tag_start = original.rfind("[")
-    addition.facts[0].text = f"{original[:tag_start]}Outside knowledge {original[tag_start:]}"
+    addition.facts.begin[0].text = f"{original[:tag_start]}Outside knowledge {original[tag_start:]}"
     with pytest.raises(GroundingError, match="copied exactly"):
         validate_control_point_grounding(addition, plan)
 
@@ -278,9 +287,17 @@ def test_control_point_schema_enforces_counts(tmp_path: Path) -> None:
     payload = make_candidates(plan, fixture).model_dump(mode="json")
 
     with pytest.raises(ValidationError):
-        ControlPointCandidates.model_validate({**payload, "facts": payload["facts"][:7]})
+        ControlPointCandidates.model_validate(
+            {**payload, "facts": {**payload["facts"], "begin": payload["facts"]["begin"][:2]}}
+        )
+    with pytest.raises(ValidationError):
+        ControlPointCandidates.model_validate(
+            {**payload, "facts": {**payload["facts"], "end": payload["facts"]["end"][:1]}}
+        )
     with pytest.raises(ValidationError):
         ControlPointCandidates.model_validate({**payload, "analogies": payload["analogies"][:1]})
+
+    assert ControlPointCandidates.model_json_schema()["properties"]["schema_version"]["const"] == 2
 
 
 def test_cli_offline_plan_needs_no_mistral_client(

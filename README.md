@@ -81,7 +81,7 @@ Generation writes four deterministic files per episode:
 
 ## Control-point candidates
 
-Extract eight candidate facts, two host analogies or mental models, and one fixed unsupported topic from an indexed episode. RSS `<podcast:person role="Host">` metadata supplies exactly two host names; full names must map unambiguously to transcript speaker labels. Every candidate must contain only its exact supporting quote and citations, with no added prose, and pass chunk, timestamp, speaker, metadata, and transcript-hash validation.
+Extract eight candidate facts, two host analogies or mental models, and one fixed unsupported topic from an indexed episode. Schema v2 groups facts as exactly 3 begin, 3 middle, and 2 end; each chunk is labeled with `ORDINAL` and `REGION`, and every citation must match its fact group. RSS `<podcast:person role="Host">` metadata supplies exactly two host names; full names must map unambiguously to transcript speaker labels. Every candidate must contain only its exact supporting quote and citations, with no added prose, and pass chunk, timestamp, speaker, metadata, and transcript-hash validation.
 
 ```bash
 uv run podcast-rag-control-points \

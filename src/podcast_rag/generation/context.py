@@ -1,3 +1,5 @@
+from collections.abc import Callable
+
 from pydantic import Field
 
 from podcast_rag.contracts import Chunk, StrictModel, format_timestamp
@@ -39,6 +41,7 @@ def select_full_context(
     *,
     fixed_prompt_characters: int,
     max_context_chars: int,
+    context_formatter: Callable[[list[Chunk]], str] = format_chunk_context,
 ) -> ContextSelection:
     if fixed_prompt_characters < 0:
         raise ValueError("fixed_prompt_characters must be nonnegative")
@@ -58,7 +61,7 @@ def select_full_context(
     if len({chunk.chunk_id for chunk in ordered}) != len(ordered):
         raise ValueError("Chunk IDs must be unique")
 
-    context = format_chunk_context(ordered)
+    context = context_formatter(ordered)
     total_characters = fixed_prompt_characters + len(context)
     within_budget = total_characters <= max_context_chars
     return ContextSelection(
