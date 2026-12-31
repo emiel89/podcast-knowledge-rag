@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from podcast_rag.ingestion.rss import parse_rss
+from podcast_rag.ingestion.rss import parse_rss, podcast_host_names
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -27,3 +27,9 @@ def test_parse_rss_extracts_episode_metadata_and_transcript_sources() -> None:
     assert second.transcript.source == "show_notes"
     assert str(second.transcript.url) == "https://example.com/transcripts/episode-2.txt"
     assert episodes[2].transcript is None
+
+
+def test_podcast_host_names_uses_only_explicit_host_roles() -> None:
+    hosts = podcast_host_names((FIXTURES / "feed.xml").read_bytes())
+
+    assert hosts == ["Alice", "Bob"]

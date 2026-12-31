@@ -2,6 +2,9 @@
 <rss version="2.0" xmlns:podcast="https://podcastindex.org/namespace/1.0">
   <channel>
     <title>Example Feed</title>
+    <podcast:person role="Host">Alice</podcast:person>
+    <podcast:person role="Host">Bob</podcast:person>
+    <podcast:person role="Guest">Mallory</podcast:person>
     <item>
       <guid>episode-1</guid>
       <title>Episode One</title>

@@ -1,0 +1,381 @@
+import json
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from podcast_rag.contracts import (
+    Chunk,
+    Citation,
+    CitedText,
+    HostFraming,
+    format_timestamp,
+)
+from podcast_rag.errors import GenerationError, GroundingError
+from podcast_rag.evaluation.contracts import EvaluationFixture
+from podcast_rag.evaluation.fixture import build_evaluation_fixture
+from podcast_rag.generation import control_points
+from podcast_rag.generation.control_points import (
+    ControlPointCandidates,
+    ControlPointPlan,
+    UnsupportedTopicCandidate,
+    build_control_point_plan,
+    resolve_host_labels,
+    validate_control_point_grounding,
+)
+from podcast_rag.generation.grounding import normalized_space
+from podcast_rag.indexing.embeddings import HashingEmbedder
+from podcast_rag.indexing.pipeline import run_indexing
+from podcast_rag.ingestion.ledger import Ledger
+
+
+def indexed_fixture(tmp_path: Path) -> tuple[EvaluationFixture, Path]:
+    fixture = build_evaluation_fixture(12)
+    database_path = tmp_path / "ledger.sqlite3"
+    with Ledger(database_path) as ledger:
+        ledger.save_transcript(fixture.episode, fixture.document)
+        result = run_indexing(
+            ledger,
+            embedder=HashingEmbedder(dimensions=64),
+            episode_guid=fixture.episode.guid,
+        )
+        assert result.failed == 0
+    return fixture, database_path
+
+
+def make_plan(database_path: Path, fixture: EvaluationFixture) -> ControlPointPlan:
+    with Ledger(database_path) as ledger:
+        return build_control_point_plan(
+            ledger,
+            feed_url=str(fixture.episode.feed_url),
+            episode_guid=fixture.episode.guid,
+            hosts=["Alice", "Bob"],
+            unsupported_topic=fixture.abstention_topics[0],
+            max_context_chars=120_000,
+        )
+
+
+def make_cited(text: str, quote: str, chunks: list[Chunk]) -> CitedText:
+    chunk = next(item for item in chunks if normalized_space(quote) in normalized_space(item.text))
+    citation = Citation(
+        chunk_id=chunk.chunk_id,
+        start_ms=chunk.start_ms,
+        end_ms=chunk.end_ms,
+        quote=quote,
+    )
+    return CitedText(
+        text=f"{text} [{chunk.chunk_id} | {format_timestamp(chunk.start_ms)}]",
+        citations=[citation],
+    )
+
+
+def make_candidates(
+    plan: ControlPointPlan,
+    fixture: EvaluationFixture,
+) -> ControlPointCandidates:
+    facts_by_id = {fact.fact_id: fact for fact in fixture.facts}
+    fact_ids = [
+        "begin-host-retrieval",
+        "begin-alpha",
+        "middle-host-checklist",
+        "middle-conflict-alice",
+        "end-epsilon",
+        "end-zeta",
+        "begin-beta",
+        "middle-evidence-marker",
+    ]
+    facts = [
+        make_cited(facts_by_id[fact_id].text, facts_by_id[fact_id].text, plan.chunks)
+        for fact_id in fact_ids
+    ]
+    alice = facts_by_id["begin-host-retrieval"]
+    bob = facts_by_id["middle-host-checklist"]
+    evidence = facts_by_id["end-zeta"]
+    return ControlPointCandidates(
+        episode_guid=plan.episode.guid,
+        feed_url=plan.episode.feed_url,
+        episode_title=plan.episode.title,
+        transcript_sha256=plan.transcript_sha256,
+        facts=facts,
+        analogies=[
+            HostFraming(
+                host="Alice",
+                kind="analogy",
+                framing=make_cited(alice.text, alice.text, plan.chunks),
+            ),
+            HostFraming(
+                host="Bob",
+                kind="mental_model",
+                framing=make_cited(bob.text, bob.text, plan.chunks),
+            ),
+        ],
+        unsupported_topic=UnsupportedTopicCandidate(
+            topic=plan.unsupported_topic,
+            reason=make_cited(
+                f"[NOT IN TRANSCRIPT] {evidence.text}",
+                evidence.text,
+                plan.chunks,
+            ),
+        ),
+    )
+
+
+def write_hosts(path: Path, hosts: list[str]) -> Path:
+    people = "".join(f'<podcast:person role="Host">{host}</podcast:person>' for host in hosts)
+    path.write_text(
+        '<rss version="2.0" xmlns:podcast="https://podcastindex.org/namespace/1.0">'
+        f"<channel>{people}</channel></rss>"
+    )
+    return path
+
+
+def cli_arguments(
+    fixture: EvaluationFixture,
+    database_path: Path,
+    rss_path: Path,
+    output_dir: Path,
+) -> list[str]:
+    return [
+        "--db",
+        str(database_path),
+        "--feed-url",
+        str(fixture.episode.feed_url),
+        "--episode-guid",
+        fixture.episode.guid,
+        "--rss-file",
+        str(rss_path),
+        "--unsupported-topic",
+        fixture.abstention_topics[0],
+        "--output-dir",
+        str(output_dir),
+        "--model",
+        "mistral-5-flash",
+        "--max-output-tokens",
+        "8000",
+    ]
+
+
+class FakeClient:
+    def __init__(self, payload: str) -> None:
+        self.payload = payload
+        self.calls = 0
+
+    def generate(self, system_prompt: str, user_prompt: str) -> str:
+        self.calls += 1
+        return self.payload
+
+
+def unexpected_client(_settings: object) -> None:
+    raise AssertionError("Mistral client must not be constructed")
+
+
+def test_plan_builds_full_context_prompt_with_host_mapping(tmp_path: Path) -> None:
+    fixture, database_path = indexed_fixture(tmp_path)
+
+    plan = make_plan(database_path, fixture)
+
+    assert plan.selection.within_budget is True
+    assert plan.host_labels == {"Alice": "Alice", "Bob": "Bob"}
+    assert (
+        len(plan.prompts.system) + len(plan.prompts.user) == plan.selection.total_prompt_characters
+    )
+    assert "zero outside knowledge" in plan.prompts.system.lower()
+    assert "8 distinct facts" in plan.prompts.system
+    assert "2 host analogies" in plan.prompts.system
+    assert fixture.abstention_topics[0] in plan.prompts.user
+    assert "mistral_candidate_not_independent_ground_truth" in plan.prompts.user
+
+
+def test_host_labels_use_unique_first_names_and_reject_ambiguity(tmp_path: Path) -> None:
+    fixture, database_path = indexed_fixture(tmp_path)
+    plan = make_plan(database_path, fixture)
+
+    assert resolve_host_labels(["Alice Example", "Bob Example"], plan.chunks) == {
+        "Alice Example": "Alice",
+        "Bob Example": "Bob",
+    }
+    with pytest.raises(GenerationError, match="ambiguous|missing"):
+        resolve_host_labels(["Alice One", "Alice Two"], plan.chunks)
+
+
+def test_valid_control_points_pass_grounding(tmp_path: Path) -> None:
+    fixture, database_path = indexed_fixture(tmp_path)
+    plan = make_plan(database_path, fixture)
+    candidates = make_candidates(plan, fixture)
+
+    assert validate_control_point_grounding(candidates, plan) == candidates
+
+
+def test_control_point_grounding_rejects_stale_hash_and_bad_quotes(tmp_path: Path) -> None:
+    fixture, database_path = indexed_fixture(tmp_path)
+    plan = make_plan(database_path, fixture)
+
+    stale = make_candidates(plan, fixture).model_copy(update={"transcript_sha256": "0" * 64})
+    with pytest.raises(GroundingError, match="hash"):
+        validate_control_point_grounding(stale, plan)
+
+    bad_quote = make_candidates(plan, fixture)
+    bad_quote.facts[0].citations[0].quote = "Quote not present in the chunk"
+    with pytest.raises(GroundingError, match="quote"):
+        validate_control_point_grounding(bad_quote, plan)
+
+
+def test_control_point_grounding_requires_region_spread_and_unique_facts(
+    tmp_path: Path,
+) -> None:
+    fixture, database_path = indexed_fixture(tmp_path)
+    plan = make_plan(database_path, fixture)
+
+    duplicate = make_candidates(plan, fixture)
+    duplicate.facts[1] = duplicate.facts[0].model_copy(deep=True)
+    with pytest.raises(GroundingError, match="distinct"):
+        validate_control_point_grounding(duplicate, plan)
+
+    imbalanced = make_candidates(plan, fixture)
+    imbalanced.facts = [make_cited(fact.text, fact.text, plan.chunks) for fact in fixture.facts[:8]]
+    with pytest.raises(GroundingError, match="region"):
+        validate_control_point_grounding(imbalanced, plan)
+
+
+def test_control_point_grounding_requires_exact_evidence_and_host_mapping(
+    tmp_path: Path,
+) -> None:
+    fixture, database_path = indexed_fixture(tmp_path)
+    plan = make_plan(database_path, fixture)
+
+    paraphrase = make_candidates(plan, fixture)
+    original = paraphrase.facts[0].text
+    paraphrase.facts[0].text = f"Paraphrase {original[original.rfind('[') :]}"
+    with pytest.raises(GroundingError, match="copied exactly"):
+        validate_control_point_grounding(paraphrase, plan)
+
+    addition = make_candidates(plan, fixture)
+    original = addition.facts[0].text
+    tag_start = original.rfind("[")
+    addition.facts[0].text = f"{original[:tag_start]}Outside knowledge {original[tag_start:]}"
+    with pytest.raises(GroundingError, match="copied exactly"):
+        validate_control_point_grounding(addition, plan)
+
+    wrong_host = make_candidates(plan, fixture)
+    wrong_host.analogies[1].host = "Mallory"
+    with pytest.raises(GroundingError, match="host"):
+        validate_control_point_grounding(wrong_host, plan)
+
+
+def test_control_point_grounding_requires_fixed_unsupported_topic(tmp_path: Path) -> None:
+    fixture, database_path = indexed_fixture(tmp_path)
+    plan = make_plan(database_path, fixture)
+    candidates = make_candidates(plan, fixture)
+    candidates.unsupported_topic.topic = "Another topic"
+
+    with pytest.raises(GroundingError, match="unsupported topic"):
+        validate_control_point_grounding(candidates, plan)
+
+
+def test_control_point_schema_enforces_counts(tmp_path: Path) -> None:
+    fixture, database_path = indexed_fixture(tmp_path)
+    plan = make_plan(database_path, fixture)
+    payload = make_candidates(plan, fixture).model_dump(mode="json")
+
+    with pytest.raises(ValidationError):
+        ControlPointCandidates.model_validate({**payload, "facts": payload["facts"][:7]})
+    with pytest.raises(ValidationError):
+        ControlPointCandidates.model_validate({**payload, "analogies": payload["analogies"][:1]})
+
+
+def test_cli_offline_plan_needs_no_mistral_client(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fixture, database_path = indexed_fixture(tmp_path)
+    rss_path = write_hosts(tmp_path / "hosts.xml", ["Alice", "Bob"])
+    output_dir = tmp_path / "plan"
+    monkeypatch.setattr(control_points, "MistralApiClient", unexpected_client)
+
+    result = control_points.main(
+        [
+            *cli_arguments(fixture, database_path, rss_path, output_dir),
+            "--offline-plan",
+        ]
+    )
+
+    assert result == 0
+    payload = json.loads((output_dir / "control-point-plan.json").read_text())
+    assert payload["paid_call"] is False
+    assert payload["mistral_client_constructed"] is False
+    assert payload["within_budget"] is True
+    assert payload["host_labels"] == {"Alice": "Alice", "Bob": "Bob"}
+
+
+def test_cli_paid_path_makes_one_call_and_exports_valid_candidates(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    fixture, database_path = indexed_fixture(tmp_path)
+    plan = make_plan(database_path, fixture)
+    payload = make_candidates(plan, fixture).model_dump_json()
+    client = FakeClient(payload)
+    rss_path = write_hosts(tmp_path / "hosts.xml", ["Alice", "Bob"])
+    output_dir = tmp_path / "candidates"
+    monkeypatch.setattr(control_points, "MistralApiClient", lambda _settings: client)
+    monkeypatch.setenv("PODCAST_RAG_API_KEY", "offline-test-key")
+
+    result = control_points.main(
+        [
+            *cli_arguments(fixture, database_path, rss_path, output_dir),
+            "--yes",
+        ]
+    )
+
+    assert result == 0
+    assert client.calls == 1
+    assert (output_dir / "control-points.json").exists()
+    assert json.loads(capsys.readouterr().out)["attempts"] == 1
+
+
+def test_cli_overflow_stops_before_client_construction(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    fixture, database_path = indexed_fixture(tmp_path)
+    rss_path = write_hosts(tmp_path / "hosts.xml", ["Alice", "Bob"])
+    output_dir = tmp_path / "candidates"
+    monkeypatch.setattr(control_points, "MistralApiClient", unexpected_client)
+
+    result = control_points.main(
+        [
+            *cli_arguments(fixture, database_path, rss_path, output_dir),
+            "--max-context-chars",
+            "1",
+            "--yes",
+        ]
+    )
+
+    assert result == 2
+    assert "CONTEXT_BUDGET_EXCEEDED" in capsys.readouterr().err
+    assert not (output_dir / "control-points.json").exists()
+
+
+def test_cli_schema_failure_has_no_retry_or_export(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fixture, database_path = indexed_fixture(tmp_path)
+    client = FakeClient("{}")
+    rss_path = write_hosts(tmp_path / "hosts.xml", ["Alice", "Bob"])
+    output_dir = tmp_path / "candidates"
+    monkeypatch.setattr(control_points, "MistralApiClient", lambda _settings: client)
+    monkeypatch.setenv("PODCAST_RAG_API_KEY", "offline-test-key")
+
+    result = control_points.main(
+        [
+            *cli_arguments(fixture, database_path, rss_path, output_dir),
+            "--yes",
+        ]
+    )
+
+    assert result == 2
+    assert client.calls == 1
+    assert not (output_dir / "control-points.json").exists()

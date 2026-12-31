@@ -25,6 +25,7 @@ dev = [
 podcast-rag = "podcast_rag.cli:main"
 podcast-rag-evaluate = "podcast_rag.evaluation:main"
 podcast-rag-mistral-smoke = "podcast_rag.smoke:main"
+podcast-rag-control-points = "podcast_rag.generation.control_points:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/podcast_rag"]

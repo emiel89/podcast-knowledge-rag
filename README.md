@@ -79,6 +79,23 @@ Generation writes four deterministic files per episode:
 - Obsidian-compatible flashcard Markdown.
 - Anki-compatible TSV flashcards, including cloze cards.
 
+## Control-point candidates
+
+Extract eight candidate facts, two host analogies or mental models, and one fixed unsupported topic from an indexed episode. RSS `<podcast:person role="Host">` metadata supplies exactly two host names; full names must map unambiguously to transcript speaker labels. Every candidate must contain only its exact supporting quote and citations, with no added prose, and pass chunk, timestamp, speaker, metadata, and transcript-hash validation.
+
+```bash
+uv run podcast-rag-control-points \
+  --db podcast_rag.sqlite3 \
+  --feed-url https://example.com/feed.xml \
+  --episode-guid episode-1 \
+  --rss-file feed.xml \
+  --unsupported-topic "Definitive results not covered by this episode" \
+  --output-dir control-point-plan \
+  --offline-plan
+```
+
+Offline planning constructs no Mistral client and makes no paid request. A subsequent run with `--yes` makes exactly one paid call without retry and writes `control-points.json` only after validation. Candidates are labeled `mistral_candidate_not_independent_ground_truth`; they are not independent evaluation labels.
+
 ## Local Mistral smoke test
 
 Run this command yourself on your laptop from the repository root after checking out PR #1 and running `uv sync --extra dev`. The agent sandbox cannot see your laptop's environment. The output directory must be empty. The command makes exactly one paid API call with `--max-attempts 1`; larger `--segments` values increase token usage and cost. Check your Mistral Console for exact usage and billing.

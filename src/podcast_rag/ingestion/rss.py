@@ -120,6 +120,25 @@ def podcast_transcript(item: ET.Element, base_url: str) -> TranscriptRef | None:
     return None
 
 
+def podcast_host_names(data: bytes) -> list[str]:
+    root = parse_xml(data)
+    if local_name(root.tag) != "rss":
+        raise InputFormatError("RSS root element must be <rss>")
+    hosts: dict[str, str] = {}
+    for element in root.iter():
+        if not isinstance(element.tag, str) or local_name(element.tag) != "person":
+            continue
+        if element.get("role", "").strip().casefold() != "host":
+            continue
+        name = " ".join("".join(element.itertext()).split())
+        if not name:
+            continue
+        if len(name) > 200:
+            raise InputFormatError("RSS host name exceeds 200 characters")
+        hosts.setdefault(name.casefold(), name)
+    return list(hosts.values())
+
+
 def parse_rss(data: bytes, *, feed_url: str) -> list[EpisodeRef]:
     root = parse_xml(data)
     if local_name(root.tag) != "rss":
