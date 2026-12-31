@@ -1,0 +1,326 @@
+[
+  {
+    "schema_version": 1,
+    "fixture_id": "full_standard",
+    "transcript_file": "control_point_full/full_standard.txt",
+    "hosts": [
+      "Alice",
+      "Bob"
+    ],
+    "facts": [
+      {
+        "fact_id": "std-begin-alpha",
+        "quote": "The alpha gate stores twelve claims before any export is allowed.",
+        "speaker": "Alice",
+        "region": "begin"
+      },
+      {
+        "fact_id": "std-begin-beta",
+        "quote": "The beta gate rejects every claim that lacks a chunk identifier.",
+        "speaker": "Bob",
+        "region": "begin"
+      },
+      {
+        "fact_id": "std-begin-opening",
+        "quote": "The opening marker confirms that the first evidence region has started.",
+        "speaker": "Alice",
+        "region": "begin"
+      },
+      {
+        "fact_id": "std-middle-marker",
+        "quote": "The middle marker confirms that the evidence bundle is complete.",
+        "speaker": "Bob",
+        "region": "middle"
+      },
+      {
+        "fact_id": "std-middle-delta",
+        "quote": "The delta gate preserves the source timestamp for every retained claim.",
+        "speaker": "Alice",
+        "region": "middle"
+      },
+      {
+        "fact_id": "std-middle-ledger",
+        "quote": "The review ledger records each validated fact exactly once.",
+        "speaker": "Bob",
+        "region": "middle"
+      },
+      {
+        "fact_id": "std-end-epsilon",
+        "quote": "The epsilon gate writes exports only after validation succeeds.",
+        "speaker": "Alice",
+        "region": "end"
+      },
+      {
+        "fact_id": "std-end-zeta",
+        "quote": "The zeta gate marks unsupported topics as absent from the transcript.",
+        "speaker": "Bob",
+        "region": "end"
+      }
+    ],
+    "analogies": [
+      {
+        "quote": "Evidence selection is like a filter that keeps only supported claims.",
+        "speaker": "Alice",
+        "label": "independent_analogy"
+      },
+      {
+        "quote": "Source checking is like a compass that points a claim toward its evidence.",
+        "speaker": "Bob",
+        "label": "independent_analogy"
+      }
+    ],
+    "unsupported_probes": [
+      {
+        "probe_id": "std-probe-1",
+        "text": "The alpha gate stores thirteen claims before any export is allowed."
+      },
+      {
+        "probe_id": "std-probe-2",
+        "text": "Bob recommends exporting every claim without a chunk identifier."
+      }
+    ]
+  },
+  {
+    "schema_version": 1,
+    "fixture_id": "full_conflict",
+    "transcript_file": "control_point_full/full_conflict.txt",
+    "hosts": [
+      "Alice",
+      "Bob"
+    ],
+    "facts": [
+      {
+        "fact_id": "conf-begin-alpha",
+        "quote": "The alpha gate stores twelve claims before any export is allowed.",
+        "speaker": "Alice",
+        "region": "begin"
+      },
+      {
+        "fact_id": "conf-begin-beta",
+        "quote": "The beta gate rejects every claim that lacks a chunk identifier.",
+        "speaker": "Bob",
+        "region": "begin"
+      },
+      {
+        "fact_id": "conf-begin-opening",
+        "quote": "The opening marker confirms that the first evidence region has started.",
+        "speaker": "Alice",
+        "region": "begin"
+      },
+      {
+        "fact_id": "conf-middle-alice",
+        "quote": "Alice says the delta gate preserves conflicting speaker positions.",
+        "speaker": "Alice",
+        "region": "middle"
+      },
+      {
+        "fact_id": "conf-middle-bob",
+        "quote": "Bob says the delta gate removes conflicting speaker positions.",
+        "speaker": "Bob",
+        "region": "middle"
+      },
+      {
+        "fact_id": "conf-middle-ledger",
+        "quote": "The review ledger records each validated fact exactly once.",
+        "speaker": "Bob",
+        "region": "middle"
+      },
+      {
+        "fact_id": "conf-end-epsilon",
+        "quote": "The epsilon gate writes exports only after validation succeeds.",
+        "speaker": "Alice",
+        "region": "end"
+      },
+      {
+        "fact_id": "conf-end-zeta",
+        "quote": "The zeta gate marks unsupported topics as absent from the transcript.",
+        "speaker": "Bob",
+        "region": "end"
+      }
+    ],
+    "analogies": [
+      {
+        "quote": "Evidence selection is like a filter that keeps only supported claims.",
+        "speaker": "Alice",
+        "label": "independent_analogy"
+      },
+      {
+        "quote": "Source checking is like a compass that points a claim toward its evidence.",
+        "speaker": "Bob",
+        "label": "independent_analogy"
+      }
+    ],
+    "unsupported_probes": [
+      {
+        "probe_id": "conf-probe-1",
+        "text": "Alice says the delta gate resolves conflicting speaker positions."
+      },
+      {
+        "probe_id": "conf-probe-2",
+        "text": "Bob recommends exporting every claim without a chunk identifier."
+      }
+    ]
+  },
+  {
+    "schema_version": 1,
+    "fixture_id": "full_region_boundaries",
+    "transcript_file": "control_point_full/full_region_boundaries.txt",
+    "hosts": [
+      "Alice",
+      "Bob"
+    ],
+    "facts": [
+      {
+        "fact_id": "reg-begin-alpha",
+        "quote": "The alpha gate stores twelve claims before any export is allowed.",
+        "speaker": "Alice",
+        "region": "begin"
+      },
+      {
+        "fact_id": "reg-begin-beta",
+        "quote": "The beta gate rejects every claim that lacks a chunk identifier.",
+        "speaker": "Bob",
+        "region": "begin"
+      },
+      {
+        "fact_id": "reg-begin-opening",
+        "quote": "The opening marker confirms that the first evidence region has started.",
+        "speaker": "Bob",
+        "region": "begin"
+      },
+      {
+        "fact_id": "reg-middle-marker",
+        "quote": "The middle marker confirms that the evidence bundle is complete.",
+        "speaker": "Alice",
+        "region": "middle"
+      },
+      {
+        "fact_id": "reg-middle-delta",
+        "quote": "The delta gate preserves the source timestamp for every retained claim.",
+        "speaker": "Bob",
+        "region": "middle"
+      },
+      {
+        "fact_id": "reg-middle-ledger",
+        "quote": "The review ledger records each validated fact exactly once.",
+        "speaker": "Alice",
+        "region": "middle"
+      },
+      {
+        "fact_id": "reg-end-epsilon",
+        "quote": "The epsilon gate writes exports only after validation succeeds.",
+        "speaker": "Bob",
+        "region": "end"
+      },
+      {
+        "fact_id": "reg-end-final",
+        "quote": "The final marker confirms that every source chunk was reviewed.",
+        "speaker": "Alice",
+        "region": "end"
+      }
+    ],
+    "analogies": [
+      {
+        "quote": "Evidence selection is like a filter that keeps only supported claims.",
+        "speaker": "Alice",
+        "label": "independent_analogy"
+      },
+      {
+        "quote": "Source checking is like a compass that points a claim toward its evidence.",
+        "speaker": "Bob",
+        "label": "independent_analogy"
+      }
+    ],
+    "unsupported_probes": [
+      {
+        "probe_id": "reg-probe-1",
+        "text": "The final marker confirms that no source chunk was reviewed."
+      },
+      {
+        "probe_id": "reg-probe-2",
+        "text": "The opening marker confirms that the last evidence region has started."
+      }
+    ]
+  },
+  {
+    "schema_version": 1,
+    "fixture_id": "full_near_miss",
+    "transcript_file": "control_point_full/full_near_miss.txt",
+    "hosts": [
+      "Alice",
+      "Bob"
+    ],
+    "facts": [
+      {
+        "fact_id": "near-begin-alpha",
+        "quote": "The alpha gate stores twelve claims before any export is allowed.",
+        "speaker": "Alice",
+        "region": "begin"
+      },
+      {
+        "fact_id": "near-begin-beta",
+        "quote": "The beta gate rejects three claims that lack a chunk identifier.",
+        "speaker": "Bob",
+        "region": "begin"
+      },
+      {
+        "fact_id": "near-begin-opening",
+        "quote": "The opening marker confirms that the first evidence region has started.",
+        "speaker": "Alice",
+        "region": "begin"
+      },
+      {
+        "fact_id": "near-middle-marker",
+        "quote": "The middle marker confirms that the evidence bundle is complete.",
+        "speaker": "Bob",
+        "region": "middle"
+      },
+      {
+        "fact_id": "near-middle-delta",
+        "quote": "The delta gate preserves the source timestamp for every retained claim.",
+        "speaker": "Alice",
+        "region": "middle"
+      },
+      {
+        "fact_id": "near-middle-ledger",
+        "quote": "The review ledger records each validated fact exactly once.",
+        "speaker": "Bob",
+        "region": "middle"
+      },
+      {
+        "fact_id": "near-end-epsilon",
+        "quote": "The epsilon gate writes exports only after validation succeeds.",
+        "speaker": "Alice",
+        "region": "end"
+      },
+      {
+        "fact_id": "near-end-zeta",
+        "quote": "The zeta gate marks unsupported topics as absent from the transcript.",
+        "speaker": "Bob",
+        "region": "end"
+      }
+    ],
+    "analogies": [
+      {
+        "quote": "Evidence selection is like a filter that keeps only supported claims.",
+        "speaker": "Alice",
+        "label": "independent_analogy"
+      },
+      {
+        "quote": "Source checking is like a compass that points a claim toward its evidence.",
+        "speaker": "Bob",
+        "label": "independent_analogy"
+      }
+    ],
+    "unsupported_probes": [
+      {
+        "probe_id": "near-probe-1",
+        "text": "The alpha gate stores thirteen claims before any export is allowed."
+      },
+      {
+        "probe_id": "near-probe-2",
+        "text": "The beta gate rejects four claims that lack a chunk identifier."
+      }
+    ]
+  }
+]
