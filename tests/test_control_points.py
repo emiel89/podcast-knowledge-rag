@@ -17,10 +17,14 @@ from podcast_rag.evaluation.fixture import build_evaluation_fixture
 from podcast_rag.generation import control_points
 from podcast_rag.generation.control_points import (
     ControlPointCandidates,
+    ControlPointDraft,
     ControlPointFactGroups,
     ControlPointPlan,
+    EvidenceSelector,
+    HostEvidenceSelector,
     UnsupportedTopicCandidate,
     build_control_point_plan,
+    materialize_control_points,
     resolve_host_labels,
     validate_control_point_grounding,
 )
@@ -121,6 +125,33 @@ def make_candidates(
     )
 
 
+def make_draft(
+    plan: ControlPointPlan,
+    candidates: ControlPointCandidates,
+) -> ControlPointDraft:
+    def selector(cited: CitedText) -> EvidenceSelector:
+        citation = cited.citations[0]
+        return EvidenceSelector(chunk_id=citation.chunk_id, quote=citation.quote)
+
+    return ControlPointDraft(
+        facts={
+            "begin": [selector(fact) for fact in candidates.facts.begin],
+            "middle": [selector(fact) for fact in candidates.facts.middle],
+            "end": [selector(fact) for fact in candidates.facts.end],
+        },
+        analogies=[
+            HostEvidenceSelector(
+                host=analogy.host,
+                kind=analogy.kind,
+                chunk_id=analogy.framing.citations[0].chunk_id,
+                quote=analogy.framing.citations[0].quote,
+            )
+            for analogy in candidates.analogies
+        ],
+        unsupported_evidence=selector(candidates.unsupported_topic.reason),
+    )
+
+
 def write_hosts(path: Path, hosts: list[str]) -> Path:
     people = "".join(f'<podcast:person role="Host">{host}</podcast:person>' for host in hosts)
     path.write_text(
@@ -192,6 +223,8 @@ def test_plan_builds_full_context_prompt_with_host_mapping(tmp_path: Path) -> No
     assert "facts.begin" in plan.prompts.user
     assert "facts.middle" in plan.prompts.user
     assert "facts.end" in plan.prompts.user
+    assert "ControlPointDraft" in plan.prompts.user
+    assert "Do not generate timestamps" in plan.prompts.system
 
 
 def test_host_labels_use_unique_first_names_and_reject_ambiguity(tmp_path: Path) -> None:
@@ -212,6 +245,65 @@ def test_valid_control_points_pass_grounding(tmp_path: Path) -> None:
     candidates = make_candidates(plan, fixture)
 
     assert validate_control_point_grounding(candidates, plan) == candidates
+
+
+def test_materializer_injects_metadata_and_chunk_timestamps(tmp_path: Path) -> None:
+    fixture, database_path = indexed_fixture(tmp_path)
+    plan = make_plan(database_path, fixture)
+    draft = make_draft(plan, make_candidates(plan, fixture))
+
+    candidates = materialize_control_points(draft, plan)
+
+    assert candidates.episode_guid == plan.episode.guid
+    assert candidates.transcript_sha256 == plan.transcript_sha256
+    assert candidates.schema_version == 2
+    chunks = {chunk.chunk_id: chunk for chunk in plan.chunks}
+    for fact in (*candidates.facts.begin, *candidates.facts.middle, *candidates.facts.end):
+        citation = fact.citations[0]
+        chunk = chunks[citation.chunk_id]
+        assert citation.start_ms == chunk.start_ms
+        assert citation.end_ms == chunk.end_ms
+        assert fact.text == (
+            f"{citation.quote} [{chunk.chunk_id} | {format_timestamp(chunk.start_ms)}]"
+        )
+    assert validate_control_point_grounding(candidates, plan) == candidates
+
+
+def test_draft_schema_rejects_model_supplied_technical_fields(tmp_path: Path) -> None:
+    fixture, database_path = indexed_fixture(tmp_path)
+    plan = make_plan(database_path, fixture)
+    payload = make_draft(plan, make_candidates(plan, fixture)).model_dump(mode="json")
+
+    with pytest.raises(ValidationError):
+        ControlPointDraft.model_validate({**payload, "transcript_sha256": "0" * 64})
+    with pytest.raises(ValidationError):
+        ControlPointDraft.model_validate(
+            {
+                **payload,
+                "facts": {
+                    **payload["facts"],
+                    "begin": [
+                        {**payload["facts"]["begin"][0], "start_ms": 0},
+                        *payload["facts"]["begin"][1:],
+                    ],
+                },
+            }
+        )
+
+
+def test_materializer_rejects_unknown_chunks_and_wrong_regions(tmp_path: Path) -> None:
+    fixture, database_path = indexed_fixture(tmp_path)
+    plan = make_plan(database_path, fixture)
+
+    unknown = make_draft(plan, make_candidates(plan, fixture))
+    unknown.facts.begin[0].chunk_id = "missing"
+    with pytest.raises(GroundingError, match="outside|unknown"):
+        materialize_control_points(unknown, plan)
+
+    wrong_region = make_draft(plan, make_candidates(plan, fixture))
+    wrong_region.facts.begin[0].chunk_id = plan.chunks[-1].chunk_id
+    with pytest.raises(GroundingError, match="region"):
+        materialize_control_points(wrong_region, plan)
 
 
 def test_control_point_grounding_rejects_stale_hash_and_bad_quotes(tmp_path: Path) -> None:
@@ -300,6 +392,17 @@ def test_control_point_schema_enforces_counts(tmp_path: Path) -> None:
     assert ControlPointCandidates.model_json_schema()["properties"]["schema_version"]["const"] == 2
 
 
+def test_draft_schema_enforces_region_counts(tmp_path: Path) -> None:
+    fixture, database_path = indexed_fixture(tmp_path)
+    plan = make_plan(database_path, fixture)
+    payload = make_draft(plan, make_candidates(plan, fixture)).model_dump(mode="json")
+
+    with pytest.raises(ValidationError):
+        ControlPointDraft.model_validate(
+            {**payload, "facts": {**payload["facts"], "end": payload["facts"]["end"][:1]}}
+        )
+
+
 def test_cli_offline_plan_needs_no_mistral_client(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -331,7 +434,7 @@ def test_cli_paid_path_makes_one_call_and_exports_valid_candidates(
 ) -> None:
     fixture, database_path = indexed_fixture(tmp_path)
     plan = make_plan(database_path, fixture)
-    payload = make_candidates(plan, fixture).model_dump_json()
+    payload = make_draft(plan, make_candidates(plan, fixture)).model_dump_json()
     client = FakeClient(payload)
     rss_path = write_hosts(tmp_path / "hosts.xml", ["Alice", "Bob"])
     output_dir = tmp_path / "candidates"
