@@ -1,11 +1,11 @@
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from podcast_rag.errors import PodcastRagError
+from podcast_rag.errors import InputFormatError, PodcastRagError
 from podcast_rag.ingestion.http import HttpClient
 from podcast_rag.ingestion.ledger import Ledger
 from podcast_rag.ingestion.opml import parse_opml
-from podcast_rag.ingestion.rss import parse_rss
+from podcast_rag.ingestion.rss import parse_rss, podcast_host_names
 from podcast_rag.ingestion.transcripts import parse_transcript
 
 
@@ -34,7 +34,9 @@ def run_ingestion(
     for feed in feeds:
         feed_url = str(feed.feed_url)
         try:
-            episodes = parse_rss(client.get(feed_url), feed_url=feed_url)
+            feed_data = client.get(feed_url)
+            episodes = parse_rss(feed_data, feed_url=feed_url)
+            host_names = podcast_host_names(feed_data)
         except (PodcastRagError, ValueError) as exc:
             summary.failed += 1
             summary.errors.append(f"{feed_url}: {exc}")
@@ -53,7 +55,12 @@ def run_ingestion(
                     client.get(str(transcript.url)),
                     episode_guid=episode.guid,
                     ref=transcript,
+                    episode_metadata=episode,
+                    strict_txt=True,
+                    speaker_names=host_names,
                 )
+                if document.txt_report is not None and not document.txt_report.content_preserved:
+                    raise InputFormatError("TXT content preservation check failed")
                 changed = ledger.save_transcript(episode, document)
             except (PodcastRagError, ValueError) as exc:
                 ledger.record_failure(episode, str(exc))

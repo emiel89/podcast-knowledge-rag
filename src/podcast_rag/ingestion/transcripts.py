@@ -6,22 +6,26 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from podcast_rag.contracts import TranscriptDocument, TranscriptRef, TranscriptSegment
+from podcast_rag.contracts import (
+    EpisodeRef,
+    TranscriptDocument,
+    TranscriptRef,
+    TranscriptSegment,
+    TxtCompletenessStatus,
+)
 from podcast_rag.errors import InputFormatError
+from podcast_rag.ingestion.txt_layouts import (
+    TIMED_TEXT_MARKER_PATTERN,
+    parse_timed_text_segments,
+    txt_document_from_result,
+)
+from podcast_rag.ingestion.txt_layouts import parse_txt_result as parse_txt_layout_result
 
 TIMESTAMP_PATTERN = re.compile(r"^(?:(\d{2,}):)?(\d{2}):(\d{2})[.,](\d{3})$")
 CUE_TIMING_PATTERN = re.compile(r"^\s*(\S+)\s+-->\s+(\S+)(?:\s+.*)?$")
 VOICE_PATTERN = re.compile(r"<v(?:\.[^\s>]+)?\s+([^>]+)>", re.IGNORECASE)
 TAG_PATTERN = re.compile(r"<[^>]+>")
 SPEAKER_PATTERN = re.compile(r"^([^:]{1,100}):\s+(.+)$", re.DOTALL)
-CLOCK_PATTERN = re.compile(r"^(?:(\d+):)?(\d+):(\d{2})$")
-TIMED_TEXT_MARKER_PATTERN = re.compile(r"^\[[^\]\r\n]{1,100}\](?:\s*\(|\s+\d+:\d{2})")
-TIMED_TEXT_PATTERN = re.compile(
-    r"^\[([^\]\r\n]{1,100})\]\s*"
-    r"\((\d+:\d{2}(?::\d{2})?)\s*-\s*(\d+:\d{2}(?::\d{2})?)\)"
-    r"[ \t]*(?:\r?\n)?(.*)$",
-    re.DOTALL,
-)
 
 
 def timestamp_milliseconds(raw_value: str) -> int:
@@ -147,60 +151,6 @@ def parse_json_segments(text: str) -> list[TranscriptSegment]:
     return segments
 
 
-def clock_milliseconds(raw_value: str) -> int:
-    match = CLOCK_PATTERN.fullmatch(raw_value.strip())
-    if match is None:
-        raise InputFormatError(f"Invalid timed TXT timestamp: {raw_value}")
-    hours_raw, minutes_raw, seconds_raw = match.groups()
-    hours = int(hours_raw or 0)
-    minutes = int(minutes_raw)
-    seconds = int(seconds_raw)
-    if seconds >= 60 or (hours_raw is not None and minutes >= 60):
-        raise InputFormatError(f"Invalid timed TXT timestamp: {raw_value}")
-    return (hours * 3600 + minutes * 60 + seconds) * 1000
-
-
-def timed_text_content(raw_text: str) -> str:
-    text = " ".join(line.strip() for line in raw_text.splitlines()).strip()
-    return html.unescape(TAG_PATTERN.sub("", text)).strip()
-
-
-def parse_timed_text_segments(paragraphs: list[str]) -> list[TranscriptSegment]:
-    segments: list[TranscriptSegment] = []
-    for paragraph in paragraphs:
-        candidate = paragraph.strip()
-        match = TIMED_TEXT_PATTERN.fullmatch(candidate)
-        if match is None:
-            if TIMED_TEXT_MARKER_PATTERN.match(candidate):
-                raise InputFormatError("Invalid timed TXT marker")
-            if not segments:
-                raise InputFormatError("Timed TXT continuation appears before the first segment")
-            continuation = timed_text_content(paragraph)
-            if continuation:
-                segments[-1].text = f"{segments[-1].text} {continuation}".strip()
-            continue
-
-        speaker, start_raw, end_raw, raw_text = match.groups()
-        start_ms = clock_milliseconds(start_raw)
-        end_ms = clock_milliseconds(end_raw)
-        if end_ms < start_ms:
-            raise InputFormatError("Timed TXT segment ends before it starts")
-        segment_text = timed_text_content(raw_text)
-        if not segment_text:
-            raise InputFormatError("Timed TXT segment contains no text")
-        segments.append(
-            TranscriptSegment(
-                start_ms=start_ms,
-                end_ms=end_ms,
-                speaker=speaker.strip(),
-                text=segment_text,
-            )
-        )
-    if not segments:
-        raise InputFormatError("Timed TXT transcript contains no segments")
-    return segments
-
-
 def parse_text_segments(text: str) -> list[TranscriptSegment]:
     paragraphs = re.split(r"\n\s*\n", text.strip())
     if any(TIMED_TEXT_MARKER_PATTERN.match(paragraph.lstrip()) for paragraph in paragraphs):
@@ -227,6 +177,11 @@ def parse_transcript(
     *,
     episode_guid: str,
     ref: TranscriptRef,
+    episode_metadata: EpisodeRef | None = None,
+    expected_duration_ms: int | None = None,
+    completeness_status: TxtCompletenessStatus = "unverified",
+    strict_txt: bool = False,
+    speaker_names: list[str] | None = None,
 ) -> TranscriptDocument:
     if not content:
         raise InputFormatError("Transcript response is empty")
@@ -240,7 +195,40 @@ def parse_transcript(
     elif ref.format == "json":
         segments = parse_json_segments(text)
     else:
-        segments = parse_text_segments(text)
+        if not strict_txt:
+            if (
+                episode_metadata is not None
+                or expected_duration_ms is not None
+                or completeness_status != "unverified"
+                or speaker_names is not None
+            ):
+                raise ValueError("strict_txt=True is required for TXT metadata options")
+            segments = parse_text_segments(text)
+        else:
+            if episode_metadata is None:
+                raise InputFormatError(
+                    "strict TXT parsing requires episode metadata; "
+                    "use parse_txt_result for offline reports"
+                )
+            if episode_metadata.guid != episode_guid:
+                raise InputFormatError("TXT episode metadata does not match episode_guid")
+            if episode_metadata.transcript is None or str(ref.url) != str(
+                episode_metadata.transcript.url
+            ):
+                raise InputFormatError("TXT metadata source_url does not match the transcript ref")
+            result = parse_txt_layout_result(
+                content,
+                episode_metadata=episode_metadata,
+                source_url=str(ref.url),
+                expected_duration_ms=expected_duration_ms,
+                completeness_status=completeness_status,
+                speaker_names=speaker_names,
+            )
+            return txt_document_from_result(
+                result,
+                episode_guid=episode_guid,
+                source_url=str(ref.url),
+            )
     return TranscriptDocument(
         episode_guid=episode_guid,
         source_url=ref.url,

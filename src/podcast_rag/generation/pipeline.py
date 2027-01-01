@@ -29,6 +29,7 @@ from podcast_rag.generation.prompts import build_prompts
 from podcast_rag.indexing.embeddings import Embedder, HashingEmbedder
 from podcast_rag.indexing.store import IndexStore
 from podcast_rag.ingestion.ledger import Ledger, StoredTranscript
+from podcast_rag.ingestion.txt_layouts import require_txt_generation_eligible
 from podcast_rag.retrieval.hybrid import HybridRetriever
 
 
@@ -52,7 +53,17 @@ def _stored_for_generation(
     stored = ledger.get_transcript(normalized_feed_url, episode_guid)
     if stored is None or stored.entry.status not in {"indexed", "generated"}:
         raise GenerationError("Episode must be indexed before generation")
+    require_txt_generation_eligible(stored.document)
     return stored
+
+
+def preflight_generation(
+    ledger: Ledger,
+    *,
+    feed_url: str,
+    episode_guid: str,
+) -> StoredTranscript:
+    return _stored_for_generation(ledger, feed_url, episode_guid)
 
 
 def collect_context(

@@ -135,11 +135,112 @@ class EpisodeRef(StrictModel):
     transcript: TranscriptRef | None = None
 
 
+TxtTiming = Literal["source", "derived", "unavailable"]
+TxtLayout = Literal[
+    "plain_single_line",
+    "plain_multiline",
+    "timestamped_lines",
+    "transistor_timed",
+]
+TxtTimingStatus = Literal["exact", "derived", "partial", "unavailable"]
+TxtSpeakerStatus = Literal["labelled", "unlabelled"]
+TxtMetadataStatus = Literal["complete", "incomplete"]
+TxtCompletenessStatus = Literal["verified", "unverified"]
+
+
+class TxtSegment(StrictModel):
+    start_ms: int | None = Field(default=None, ge=0)
+    end_ms: int | None = Field(default=None, ge=0)
+    speaker: str | None
+    text: str = Field(min_length=1)
+    timing: TxtTiming
+
+    @model_validator(mode="after")
+    def validate_timing(self) -> Self:
+        if self.timing == "unavailable":
+            if self.start_ms is not None or self.end_ms is not None:
+                raise ValueError("unavailable TXT timing must not have timestamps")
+        elif self.timing == "source":
+            if self.start_ms is None or self.end_ms is None:
+                raise ValueError("source TXT timing requires start and end")
+        elif self.start_ms is None:
+            raise ValueError("derived TXT timing requires a start")
+        if self.start_ms is not None and self.end_ms is not None and self.end_ms < self.start_ms:
+            raise ValueError("TXT end_ms must be greater than or equal to start_ms")
+        return self
+
+
+class TxtParseReport(StrictModel):
+    schema_version: Literal[1] = 1
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    byte_count: int = Field(ge=1)
+    layout: TxtLayout
+    segment_count: int = Field(ge=1)
+    timed_segment_count: int = Field(ge=0)
+    speaker_labelled_segment_count: int = Field(ge=0)
+    timing_status: TxtTimingStatus
+    speaker_status: TxtSpeakerStatus
+    monotonic: bool
+    content_preserved: bool
+    metadata_status: TxtMetadataStatus
+    completeness_status: TxtCompletenessStatus
+    generation_eligible: bool
+    errors: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_report(self) -> Self:
+        if self.timed_segment_count > self.segment_count:
+            raise ValueError("timed segment count exceeds segment count")
+        if self.speaker_labelled_segment_count > self.segment_count:
+            raise ValueError("speaker-labelled segment count exceeds segment count")
+        if self.generation_eligible and (
+            self.errors
+            or not self.monotonic
+            or not self.content_preserved
+            or self.metadata_status != "complete"
+            or self.completeness_status != "verified"
+            or self.timing_status != "exact"
+            or self.speaker_status != "labelled"
+            or self.timed_segment_count != self.segment_count
+            or self.speaker_labelled_segment_count != self.segment_count
+        ):
+            raise ValueError("generation_eligible requires complete strict TXT evidence")
+        return self
+
+
+class TxtParseResult(StrictModel):
+    report: TxtParseReport
+    segments: list[TxtSegment] = Field(min_length=1)
+    metadata_lines: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_result(self) -> Self:
+        if self.report.segment_count != len(self.segments):
+            raise ValueError("TXT report segment count does not match segments")
+        timed_count = sum(segment.start_ms is not None for segment in self.segments)
+        if self.report.timed_segment_count != timed_count:
+            raise ValueError("TXT report timed count does not match segments")
+        speaker_count = sum(bool(segment.speaker) for segment in self.segments)
+        if self.report.speaker_labelled_segment_count != speaker_count:
+            raise ValueError("TXT report speaker count does not match segments")
+        return self
+
+
 class TranscriptDocument(StrictModel):
     episode_guid: str = Field(min_length=1)
     source_url: HttpUrl
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     segments: list[TranscriptSegment] = Field(min_length=1)
+    txt_report: TxtParseReport | None = None
+
+    @model_validator(mode="after")
+    def validate_txt_report(self) -> Self:
+        if self.txt_report is not None:
+            if self.txt_report.sha256 != self.sha256:
+                raise ValueError("TXT report hash does not match transcript hash")
+            if self.txt_report.segment_count != len(self.segments):
+                raise ValueError("TXT report segment count does not match document")
+        return self
 
 
 class Chunk(StrictModel):

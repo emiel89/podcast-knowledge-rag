@@ -5,6 +5,7 @@ from podcast_rag.indexing.chunking import chunk_transcript
 from podcast_rag.indexing.embeddings import Embedder, HashingEmbedder
 from podcast_rag.indexing.store import IndexStore
 from podcast_rag.ingestion.ledger import Ledger
+from podcast_rag.ingestion.txt_layouts import require_txt_indexing_eligible
 
 
 @dataclass(slots=True)
@@ -33,6 +34,7 @@ def run_indexing(
     for stored in pending:
         episode = stored.episode
         try:
+            require_txt_indexing_eligible(stored.document)
             chunks = chunk_transcript(
                 episode,
                 stored.document,

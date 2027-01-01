@@ -36,6 +36,7 @@ from podcast_rag.indexing.store import IndexStore
 from podcast_rag.ingestion.http import HttpClient
 from podcast_rag.ingestion.ledger import Ledger
 from podcast_rag.ingestion.rss import podcast_host_names
+from podcast_rag.ingestion.txt_layouts import require_txt_generation_eligible
 
 CONTROL_POINT_SYSTEM_PROMPT = """You select evidence using zero outside knowledge.
 Use only the retrieved transcript context supplied by the user. Never add definitions,
@@ -250,6 +251,7 @@ def build_control_point_plan(
     stored = ledger.get_transcript(normalized_feed_url, episode_guid)
     if stored is None or stored.entry.status not in {"indexed", "generated"}:
         raise GenerationError("Episode must be indexed before control-point extraction")
+    require_txt_generation_eligible(stored.document)
     store = IndexStore(ledger.connection, initialize=False)
     chunks = store.current_chunk_metadata(normalized_feed_url, episode_guid)
     if not chunks:

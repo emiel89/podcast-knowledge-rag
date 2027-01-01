@@ -83,17 +83,23 @@ def test_generation_cli_requires_mistral_credentials(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    episode = make_episode()
+    database_path = tmp_path / "ledger.sqlite3"
+    with Ledger(database_path) as ledger:
+        ledger.save_transcript(episode, make_document())
+        run_indexing(ledger, embedder=HashingEmbedder(dimensions=16))
+
     monkeypatch.delenv("PODCAST_RAG_MODEL", raising=False)
     monkeypatch.delenv("PODCAST_RAG_API_KEY", raising=False)
 
     result = main(
         [
             "--db",
-            str(tmp_path / "ledger.sqlite3"),
+            str(database_path),
             "--feed-url",
-            "https://example.com/feed.xml",
+            str(episode.feed_url),
             "--episode-guid",
-            "missing",
+            episode.guid,
         ]
     )
 

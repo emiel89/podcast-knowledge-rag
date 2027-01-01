@@ -8,7 +8,11 @@ from pathlib import Path
 from podcast_rag.config import Settings
 from podcast_rag.errors import PodcastRagError
 from podcast_rag.generation.client import MistralApiClient
-from podcast_rag.generation.pipeline import prepare_full_context, run_generation
+from podcast_rag.generation.pipeline import (
+    preflight_generation,
+    prepare_full_context,
+    run_generation,
+)
 from podcast_rag.indexing.embeddings import HashingEmbedder
 from podcast_rag.ingestion.ledger import Ledger
 
@@ -40,6 +44,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             else settings.embedding_dimensions
         )
         with Ledger(args.db or settings.database_path) as ledger:
+            preflight_generation(
+                ledger,
+                feed_url=args.feed_url,
+                episode_guid=args.episode_guid,
+            )
             prepared = (
                 prepare_full_context(
                     ledger,
