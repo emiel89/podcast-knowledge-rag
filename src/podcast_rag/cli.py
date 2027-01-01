@@ -11,6 +11,7 @@ COMMAND_MODULES = {
     "generation": "podcast_rag.generation",
     "evaluation": "podcast_rag.evaluation",
     "verification": "podcast_rag.verification",
+    "golden-set": "podcast_rag.verification.golden_sets",
 }
 
 

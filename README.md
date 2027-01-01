@@ -87,6 +87,7 @@ uv run python -m podcast_rag.indexing --help
 uv run python -m podcast_rag.retrieval --help
 uv run python -m podcast_rag.generation --help
 uv run python -m podcast_rag.verification --help
+uv run python -m podcast_rag.verification.golden_sets --help
 ```
 
 Generation writes four deterministic files per episode:
@@ -114,6 +115,27 @@ uv run podcast-rag-control-points \
 Offline planning constructs no Mistral client and makes no paid request. A subsequent run with `--yes` makes exactly one paid call without retry and writes `control-points.json` only after validation. Candidates are labeled `mistral_candidate_not_independent_ground_truth`; they are not independent evaluation labels.
 
 Schema v3 declares `analogy_host_policy`. The default `all_rss_hosts` requires both RSS hosts to be covered. The explicit `--analogy-host-policy any_rss_hosts` opt-in allows two framings from the same known RSS host, while preserving host/speaker checks and requiring distinct chunk IDs and normalized quotes. The deterministic assembler injects the policy; Mistral cannot supply it. Mechanical distinctness does not prove that two passages are independent analogies rather than extensions, so human semantic review remains mandatory before golden-set export. Schema-2 artifacts are not silently migrated.
+
+### Human-reviewed golden sets
+
+`podcast-rag-golden-set` (or `podcast-rag golden-set`) deterministically projects an approved schema-2 candidate artifact and its human review register into a separate schema-1 golden set. It rebuilds and validates the transcript chunks, validates every original citation before projection, verifies the approved replacement and input SHA-256 hashes, and reuses the schema-3 control-point grounding validator. It constructs no HTTP or Mistral client and makes no paid call.
+
+```bash
+uv run podcast-rag-golden-set \
+  --source-artifact /path/control-points.json \
+  --review-register /path/human-review.json \
+  --transcript /path/transcript.txt \
+  --transcript-url https://example.com/transcript.txt \
+  --transcript-source podcast_ns \
+  --host "Example Host" \
+  --source-sha256 SOURCE_SHA256 \
+  --review-sha256 REVIEW_SHA256 \
+  --output /path/new-golden-set.json
+```
+
+Repeat `--host` for each approved RSS host. Optional chunk and context settings default to `1200`, `200`, and `120000` characters respectively. The command refuses to overwrite an existing output and returns status 2 without exporting on any validation failure. The original schema-2 artifact remains immutable; there is no silent migration or in-place replacement.
+
+Golden-set provenance is explicitly `human_reviewed_selective_not_comprehensive`: the output is selective, is not a comprehensive episode summary, and does not establish real-world scientific truth. Human review must establish semantic independence of analogies; distinct chunks and quotes alone are insufficient. Real review registers, transcripts, and exported artifacts are not repository fixtures and must not be committed without separate permission.
 
 ## Local Mistral smoke test
 
