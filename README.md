@@ -51,6 +51,12 @@ The HTML reader supports explicit `transcription-N` rows with timestamp spans an
 
 TXT ingestion accepts plain paragraphs and timed Transistor blocks such as `[Speaker] (M:SS - M:SS)`, including `H:MM:SS` ranges and untimed continuation paragraphs. Malformed timed input fails loudly.
 
+### Source-limited evidence profile — ingestion and chunking slice
+
+The additive `source_limited` models and `podcast_rag.ingestion.source_limited` API accept synthetic or caller-supplied TXT evidence with missing RSS identity, timestamps, or speaker labels. They preserve source text and its SHA-256, derive `labelled`/`partial`/`unlabelled` speaker status from actual segment labels, and keep unknown timestamps as `null`. Local episode keys are explicit user-supplied keys, deterministic `local-…` keys for unverified identity, or deterministic `rss-…` keys only after matching RSS metadata; a canonical URL is never converted into a GUID.
+
+Source-limited chunking is deterministic and never interpolates timestamps within long segments or infers speakers from dialogue colons. Unverified completeness permits only `coverage_status="selective"`; comprehensive coverage requires verified completeness. This slice provides evidence models, parsing, and chunking only: additive storage/retrieval and source-limited generation/CLI are separate later slices. The existing `strict` models, validators, tables, and eligibility gates are unchanged, and there is no silent profile fallback.
+
 Inspect ranked context before generation:
 
 ```bash

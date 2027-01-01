@@ -284,6 +284,129 @@ class TxtParseResult(StrictModel):
         return self
 
 
+SourceLimitedIdentityStatus = Literal["rss_verified", "user_supplied", "unverified"]
+SourceLimitedMetadataStatus = Literal["complete", "incomplete"]
+SourceLimitedTimingStatus = Literal["exact", "derived", "partial", "unavailable"]
+SourceLimitedSpeakerStatus = Literal["labelled", "partial", "unlabelled"]
+SourceLimitedCompletenessStatus = Literal["verified", "unverified"]
+SourceLimitedCoverageStatus = Literal["selective", "comprehensive"]
+SOURCE_LIMITED_LOCAL_KEY_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+
+
+class SourceLimitedSegment(StrictModel):
+    ordinal: int = Field(ge=0)
+    start_ms: int | None = Field(default=None, ge=0)
+    end_ms: int | None = Field(default=None, ge=0)
+    speaker: str | None = Field(default=None, min_length=1)
+    text: str = Field(min_length=1)
+    timing: TxtTiming
+
+    @model_validator(mode="after")
+    def validate_timing(self) -> Self:
+        if self.start_ms is None and self.end_ms is not None:
+            raise ValueError("null segment start requires a null end")
+        if self.timing == "unavailable":
+            if self.start_ms is not None or self.end_ms is not None:
+                raise ValueError("unavailable segment timing must have null timestamps")
+        elif self.timing == "source":
+            if self.start_ms is None or self.end_ms is None:
+                raise ValueError("source segment timing requires start and end")
+        elif self.start_ms is None:
+            raise ValueError("derived segment timing requires a start")
+        if self.start_ms is not None and self.end_ms is not None and self.end_ms < self.start_ms:
+            raise ValueError("segment end_ms must be greater than or equal to start_ms")
+        return self
+
+
+class SourceLimitedDocument(StrictModel):
+    schema_version: Literal[1] = 1
+    profile: Literal["source_limited"] = "source_limited"
+    local_episode_key: str = Field(pattern=SOURCE_LIMITED_LOCAL_KEY_PATTERN)
+    content_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    identity_status: SourceLimitedIdentityStatus
+    metadata_status: SourceLimitedMetadataStatus
+    timing_status: SourceLimitedTimingStatus
+    speaker_status: SourceLimitedSpeakerStatus
+    completeness_status: SourceLimitedCompletenessStatus
+    coverage_status: SourceLimitedCoverageStatus = "selective"
+    layout: TxtLayout
+    source_url: HttpUrl | None = None
+    episode_title: str | None = None
+    metadata_lines: list[str] = Field(default_factory=list)
+    segments: list[SourceLimitedSegment] = Field(min_length=1)
+    content_preserved: Literal[True] = True
+
+    @model_validator(mode="after")
+    def validate_evidence_statuses(self) -> Self:
+        if self.coverage_status == "comprehensive" and self.completeness_status != "verified":
+            raise ValueError("comprehensive coverage requires verified completeness")
+        if [segment.ordinal for segment in self.segments] != list(range(len(self.segments))):
+            raise ValueError("source-limited segment ordinals must be contiguous")
+        labelled = sum(segment.speaker is not None for segment in self.segments)
+        expected_speakers: SourceLimitedSpeakerStatus = (
+            "unlabelled"
+            if labelled == 0
+            else "labelled"
+            if labelled == len(self.segments)
+            else "partial"
+        )
+        if self.speaker_status != expected_speakers:
+            raise ValueError("speaker_status does not match the segment labels")
+        if all(
+            segment.timing == "source"
+            and segment.start_ms is not None
+            and segment.end_ms is not None
+            for segment in self.segments
+        ):
+            expected_timing: SourceLimitedTimingStatus = "exact"
+        elif all(
+            segment.start_ms is not None and segment.end_ms is not None for segment in self.segments
+        ):
+            expected_timing = "derived"
+        elif all(segment.start_ms is None and segment.end_ms is None for segment in self.segments):
+            expected_timing = "unavailable"
+        else:
+            expected_timing = "partial"
+        if self.timing_status != expected_timing:
+            raise ValueError("timing_status does not match the segment timestamps")
+        return self
+
+
+class SourceLimitedChunk(StrictModel):
+    chunk_id: str = Field(pattern=r"^[A-Za-z0-9_-]+$")
+    local_episode_key: str = Field(pattern=SOURCE_LIMITED_LOCAL_KEY_PATTERN)
+    source_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    ordinal: int = Field(ge=0)
+    start_ms: int | None = Field(default=None, ge=0)
+    end_ms: int | None = Field(default=None, ge=0)
+    speakers: list[str] = Field(default_factory=list)
+    text: str = Field(min_length=1)
+    timing_status: SourceLimitedTimingStatus
+    speaker_status: SourceLimitedSpeakerStatus
+
+    @model_validator(mode="after")
+    def validate_optional_evidence(self) -> Self:
+        if self.start_ms is None and self.end_ms is not None:
+            raise ValueError("null chunk start requires a null end")
+        if self.start_ms is not None and self.end_ms is not None and self.end_ms < self.start_ms:
+            raise ValueError("chunk end_ms must be greater than or equal to start_ms")
+        if self.timing_status == "unavailable" and (
+            self.start_ms is not None or self.end_ms is not None
+        ):
+            raise ValueError("unavailable chunk timing must have null timestamps")
+        if self.timing_status in {"exact", "derived"} and (
+            self.start_ms is None or self.end_ms is None
+        ):
+            raise ValueError(f"{self.timing_status} chunk timing requires start and end")
+        if any(not speaker.strip() for speaker in self.speakers):
+            raise ValueError("chunk speaker labels must be nonempty")
+        if self.speaker_status == "unlabelled" and self.speakers:
+            raise ValueError("unlabelled chunks cannot have speaker labels")
+        if self.speaker_status != "unlabelled" and not self.speakers:
+            raise ValueError("labelled or partial chunks require speaker labels")
+        return self
+
+
 class HtmlTranscriptSegment(StrictModel):
     chunk_index: int = Field(ge=0)
     start_ms: int | None = Field(default=None, ge=0)
