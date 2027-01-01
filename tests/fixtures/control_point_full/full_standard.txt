@@ -1,0 +1,35 @@
+[Alice] (0:00 - 0:05)
+The alpha gate stores twelve claims before any export is allowed.
+
+[Bob] (0:05 - 0:10)
+The beta gate rejects every claim that lacks a chunk identifier.
+
+[Alice] (0:10 - 0:15)
+The opening marker confirms that the first evidence region has started.
+
+[Alice] (0:15 - 0:20)
+Evidence selection is like a filter that keeps only supported claims.
+
+[Bob] (0:20 - 0:25)
+The middle marker confirms that the evidence bundle is complete.
+
+[Alice] (0:25 - 0:30)
+The delta gate preserves the source timestamp for every retained claim.
+
+[Bob] (0:30 - 0:35)
+The review ledger records each validated fact exactly once.
+
+[Bob] (0:35 - 0:40)
+Source checking is like a compass that points a claim toward its evidence.
+
+[Alice] (0:40 - 0:45)
+The epsilon gate writes exports only after validation succeeds.
+
+[Bob] (0:45 - 0:50)
+The zeta gate marks unsupported topics as absent from the transcript.
+
+[Alice] (0:50 - 0:55)
+Routine marker std segment 10 records a fictional operational detail for review.
+
+[Bob] (0:55 - 1:00)
+Routine marker std segment 11 records a fictional operational detail for review.

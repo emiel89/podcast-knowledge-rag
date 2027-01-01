@@ -1,0 +1,53 @@
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "podcast-knowledge-rag"
+version = "0.1.0"
+description = "Local-first, strictly grounded podcast study materials"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "defusedxml==0.7.1",
+    "pydantic==2.14.4",
+]
+
+[project.optional-dependencies]
+dev = [
+    "mypy==2.5.0",
+    "pytest==9.2.0",
+    "ruff==0.17.8",
+    "types-defusedxml==0.7.0.20261226",
+]
+
+[project.scripts]
+podcast-rag = "podcast_rag.cli:main"
+podcast-rag-discovery = "podcast_rag.ingestion.discovery:main"
+podcast-rag-evaluate = "podcast_rag.evaluation:main"
+podcast-rag-mistral-smoke = "podcast_rag.smoke:main"
+podcast-rag-control-points = "podcast_rag.generation.control_points:main"
+podcast-rag-golden-set = "podcast_rag.verification.golden_sets:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/podcast_rag"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]
+
+[tool.mypy]
+files = ["src"]
+mypy_path = "src"
+python_version = "3.12"
+strict = true

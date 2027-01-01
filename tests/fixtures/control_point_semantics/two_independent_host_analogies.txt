@@ -1,0 +1,5 @@
+[Alice] (0:00 - 0:05)
+Alice compares evidence selection to a filter that keeps only supported claims.
+
+[Bob] (0:05 - 0:10)
+Bob compares source checking to a compass that shows whether a claim points toward evidence.

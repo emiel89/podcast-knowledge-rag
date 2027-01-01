@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:podcast="https://podcastindex.org/namespace/1.0">
+  <channel>
+    <title>Example Feed</title>
+    <podcast:person role="Host">Alice</podcast:person>
+    <podcast:person role="Host">Bob</podcast:person>
+    <podcast:person role="Guest">Mallory</podcast:person>
+    <item>
+      <guid>episode-1</guid>
+      <title>Episode One</title>
+      <link>https://example.com/episodes/1</link>
+      <pubDate>Mon, 01 Jan 2024 10:00:00 GMT</pubDate>
+      <podcast:transcript url="../transcripts/episode-1.srt" type="text/srt" />
+      <description><![CDATA[<a href="../transcripts/episode-1.txt">Read the transcript</a>]]></description>
+    </item>
+    <item>
+      <guid>episode-2</guid>
+      <title>Episode Two</title>
+      <link>https://example.com/episodes/2</link>
+      <description><![CDATA[<p>Notes</p><a href="../transcripts/episode-2.txt">Episode transcript</a>]]></description>
+    </item>
+    <item>
+      <guid>episode-3</guid>
+      <title>Episode Three</title>
+      <description>No transcript is available.</description>
+    </item>
+  </channel>
+</rss>

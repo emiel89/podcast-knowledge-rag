@@ -1,0 +1,8 @@
+[Alice] (0:00 - 0:05)
+Alice compares evidence selection to a filter that keeps only supported claims.
+
+[Alice] (0:05 - 0:10)
+Alice compares timestamp checking to a compass that keeps a claim oriented toward its source.
+
+[Bob] (0:10 - 0:15)
+Bob records the numerical result without offering a comparison.
