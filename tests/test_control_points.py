@@ -1,3 +1,4 @@
+import hashlib
 import json
 from pathlib import Path
 
@@ -9,6 +10,7 @@ from podcast_rag.contracts import (
     Citation,
     CitedText,
     HostFraming,
+    TranscriptDocument,
     format_timestamp,
 )
 from podcast_rag.errors import GenerationError, GroundingError
@@ -16,6 +18,7 @@ from podcast_rag.evaluation.contracts import EvaluationFixture
 from podcast_rag.evaluation.fixture import build_evaluation_fixture
 from podcast_rag.generation import control_points
 from podcast_rag.generation.control_points import (
+    AnalogyHostPolicy,
     ControlPointCandidates,
     ControlPointDraft,
     ControlPointFactGroups,
@@ -60,6 +63,23 @@ def make_plan(database_path: Path, fixture: EvaluationFixture) -> ControlPointPl
         )
 
 
+def make_policy_plan(
+    database_path: Path,
+    fixture: EvaluationFixture,
+    policy: AnalogyHostPolicy,
+) -> ControlPointPlan:
+    with Ledger(database_path) as ledger:
+        return build_control_point_plan(
+            ledger,
+            feed_url=str(fixture.episode.feed_url),
+            episode_guid=fixture.episode.guid,
+            hosts=["Alice", "Bob"],
+            unsupported_topic=fixture.abstention_topics[0],
+            max_context_chars=120_000,
+            analogy_host_policy=policy,
+        )
+
+
 def make_cited(text: str, quote: str, chunks: list[Chunk]) -> CitedText:
     chunk = next(item for item in chunks if normalized_space(quote) in normalized_space(item.text))
     citation = Citation(
@@ -93,6 +113,7 @@ def make_candidates(
     bob = facts_by_id["middle-host-checklist"]
     evidence = facts_by_id["end-zeta"]
     return ControlPointCandidates(
+        analogy_host_policy=plan.analogy_host_policy,
         episode_guid=plan.episode.guid,
         feed_url=plan.episode.feed_url,
         episode_title=plan.episode.title,
@@ -123,6 +144,31 @@ def make_candidates(
             ),
         ),
     )
+
+
+def make_dual_host_candidates(
+    plan: ControlPointPlan,
+    fixture: EvaluationFixture,
+    host: str,
+) -> ControlPointCandidates:
+    candidates = make_candidates(plan, fixture)
+    second = next(fact for fact in fixture.facts if fact.fact_id == "middle-conflict-alice")
+    candidates.analogies[0].host = host
+    candidates.analogies[1] = HostFraming(
+        host=host,
+        kind="analogy",
+        framing=make_cited(second.text, second.text, plan.chunks),
+    )
+    return candidates
+
+
+def with_candidate_policy(
+    candidates: ControlPointCandidates,
+    policy: AnalogyHostPolicy,
+) -> ControlPointCandidates:
+    payload = candidates.model_dump(mode="json")
+    payload["analogy_host_policy"] = policy
+    return ControlPointCandidates.model_validate(payload)
 
 
 def make_draft(
@@ -208,6 +254,8 @@ def test_plan_builds_full_context_prompt_with_host_mapping(tmp_path: Path) -> No
 
     assert plan.selection.within_budget is True
     assert plan.host_labels == {"Alice": "Alice", "Bob": "Bob"}
+    assert plan.analogy_host_policy == "all_rss_hosts"
+    assert "Cover both RSS hosts" in plan.prompts.system
     assert (
         len(plan.prompts.system) + len(plan.prompts.user) == plan.selection.total_prompt_characters
     )
@@ -247,6 +295,111 @@ def test_valid_control_points_pass_grounding(tmp_path: Path) -> None:
     assert validate_control_point_grounding(candidates, plan) == candidates
 
 
+def test_any_rss_hosts_policy_allows_dual_alice_with_distinct_evidence(
+    tmp_path: Path,
+) -> None:
+    fixture, database_path = indexed_fixture(tmp_path)
+    plan = make_policy_plan(database_path, fixture, "any_rss_hosts")
+    candidates = with_candidate_policy(
+        make_dual_host_candidates(plan, fixture, "Alice"), "any_rss_hosts"
+    )
+
+    assert validate_control_point_grounding(candidates, plan) == candidates
+    assert candidates.analogy_host_policy == "any_rss_hosts"
+    assert "same RSS host" in plan.prompts.system
+    assert "distinct chunk IDs" in plan.prompts.system
+
+
+def test_any_rss_hosts_policy_allows_synthetic_dual_regina(tmp_path: Path) -> None:
+    fixture = build_evaluation_fixture(12)
+    speaker_map = {"Alice": "Regina", "Bob": "Kristin"}
+    segments = [
+        segment.model_copy(
+            update={
+                "speaker": speaker_map.get(segment.speaker or "", segment.speaker),
+                "text": segment.text.replace("Alice", "Regina").replace("Bob", "Kristin"),
+            }
+        )
+        for segment in fixture.document.segments
+    ]
+    raw = "\n".join(f"{segment.speaker}: {segment.text}" for segment in segments).encode()
+    document = TranscriptDocument(
+        episode_guid=fixture.episode.guid,
+        source_url=fixture.document.source_url,
+        sha256=hashlib.sha256(raw).hexdigest(),
+        segments=segments,
+    )
+    regina_fixture = fixture.model_copy(deep=True)
+    regina_fixture.document = document
+    for fact in regina_fixture.facts:
+        fact.text = fact.text.replace("Alice", "Regina").replace("Bob", "Kristin")
+
+    database_path = tmp_path / "regina.sqlite3"
+    with Ledger(database_path) as ledger:
+        ledger.save_transcript(regina_fixture.episode, document)
+        indexed = run_indexing(
+            ledger,
+            embedder=HashingEmbedder(dimensions=64),
+            episode_guid=regina_fixture.episode.guid,
+        )
+        assert indexed.failed == 0
+        plan = build_control_point_plan(
+            ledger,
+            feed_url=str(regina_fixture.episode.feed_url),
+            episode_guid=regina_fixture.episode.guid,
+            hosts=["Regina Nuzzo", "Kristin Sainani"],
+            unsupported_topic=regina_fixture.abstention_topics[0],
+            max_context_chars=120_000,
+            analogy_host_policy="any_rss_hosts",
+        )
+
+    candidates = make_dual_host_candidates(plan, regina_fixture, "Regina Nuzzo")
+
+    assert {analogy.host for analogy in candidates.analogies} == {"Regina Nuzzo"}
+    assert validate_control_point_grounding(candidates, plan) == candidates
+
+
+def test_default_all_rss_hosts_policy_rejects_dual_alice(tmp_path: Path) -> None:
+    fixture, database_path = indexed_fixture(tmp_path)
+    plan = make_plan(database_path, fixture)
+    candidates = make_dual_host_candidates(plan, fixture, "Alice")
+
+    with pytest.raises(GroundingError, match="cover both RSS hosts"):
+        validate_control_point_grounding(candidates, plan)
+
+
+def test_any_rss_hosts_policy_rejects_duplicate_analogy_evidence(tmp_path: Path) -> None:
+    fixture, database_path = indexed_fixture(tmp_path)
+    plan = make_policy_plan(database_path, fixture, "any_rss_hosts")
+    candidates = make_candidates(plan, fixture)
+    candidates.analogies[1] = candidates.analogies[0].model_copy(deep=True)
+    candidates = with_candidate_policy(candidates, "any_rss_hosts")
+
+    with pytest.raises(GroundingError, match="distinct chunk"):
+        validate_control_point_grounding(candidates, plan)
+
+
+def test_candidate_and_plan_host_policies_must_match(tmp_path: Path) -> None:
+    fixture, database_path = indexed_fixture(tmp_path)
+    plan = make_policy_plan(database_path, fixture, "any_rss_hosts")
+    candidates = with_candidate_policy(make_candidates(plan, fixture), "all_rss_hosts")
+
+    with pytest.raises(GroundingError, match="policy"):
+        validate_control_point_grounding(candidates, plan)
+
+
+def test_materializer_injects_opt_in_host_policy(tmp_path: Path) -> None:
+    fixture, database_path = indexed_fixture(tmp_path)
+    plan = make_policy_plan(database_path, fixture, "any_rss_hosts")
+    draft = make_draft(plan, make_candidates(plan, fixture))
+
+    candidates = materialize_control_points(draft, plan)
+
+    assert candidates.schema_version == 3
+    assert candidates.analogy_host_policy == "any_rss_hosts"
+    assert validate_control_point_grounding(candidates, plan) == candidates
+
+
 def test_materializer_injects_metadata_and_chunk_timestamps(tmp_path: Path) -> None:
     fixture, database_path = indexed_fixture(tmp_path)
     plan = make_plan(database_path, fixture)
@@ -256,7 +409,8 @@ def test_materializer_injects_metadata_and_chunk_timestamps(tmp_path: Path) -> N
 
     assert candidates.episode_guid == plan.episode.guid
     assert candidates.transcript_sha256 == plan.transcript_sha256
-    assert candidates.schema_version == 2
+    assert candidates.schema_version == 3
+    assert candidates.analogy_host_policy == "all_rss_hosts"
     chunks = {chunk.chunk_id: chunk for chunk in plan.chunks}
     for fact in (*candidates.facts.begin, *candidates.facts.middle, *candidates.facts.end):
         citation = fact.citations[0]
@@ -276,6 +430,8 @@ def test_draft_schema_rejects_model_supplied_technical_fields(tmp_path: Path) ->
 
     with pytest.raises(ValidationError):
         ControlPointDraft.model_validate({**payload, "transcript_sha256": "0" * 64})
+    with pytest.raises(ValidationError):
+        ControlPointDraft.model_validate({**payload, "analogy_host_policy": "any_rss_hosts"})
     with pytest.raises(ValidationError):
         ControlPointDraft.model_validate(
             {
@@ -389,7 +545,15 @@ def test_control_point_schema_enforces_counts(tmp_path: Path) -> None:
     with pytest.raises(ValidationError):
         ControlPointCandidates.model_validate({**payload, "analogies": payload["analogies"][:1]})
 
-    assert ControlPointCandidates.model_json_schema()["properties"]["schema_version"]["const"] == 2
+    assert ControlPointCandidates.model_json_schema()["properties"]["schema_version"]["const"] == 3
+    schema = ControlPointCandidates.model_json_schema()
+    assert "analogy_host_policy" in schema["required"]
+    missing_policy = dict(payload)
+    missing_policy.pop("analogy_host_policy")
+    with pytest.raises(ValidationError):
+        ControlPointCandidates.model_validate(missing_policy)
+    with pytest.raises(ValidationError):
+        ControlPointCandidates.model_validate({**payload, "schema_version": 2})
 
 
 def test_draft_schema_enforces_region_counts(tmp_path: Path) -> None:
@@ -424,7 +588,35 @@ def test_cli_offline_plan_needs_no_mistral_client(
     assert payload["paid_call"] is False
     assert payload["mistral_client_constructed"] is False
     assert payload["within_budget"] is True
+    assert payload["schema_version"] == 3
+    assert payload["analogy_host_policy"] == "all_rss_hosts"
     assert payload["host_labels"] == {"Alice": "Alice", "Bob": "Bob"}
+
+
+def test_cli_offline_plan_accepts_explicit_host_policy(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    fixture, database_path = indexed_fixture(tmp_path)
+    rss_path = write_hosts(tmp_path / "hosts.xml", ["Alice", "Bob"])
+    output_dir = tmp_path / "policy-plan"
+    monkeypatch.setattr(control_points, "MistralApiClient", unexpected_client)
+
+    result = control_points.main(
+        [
+            *cli_arguments(fixture, database_path, rss_path, output_dir),
+            "--offline-plan",
+            "--analogy-host-policy",
+            "any_rss_hosts",
+        ]
+    )
+
+    assert result == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["schema_version"] == 3
+    assert payload["analogy_host_policy"] == "any_rss_hosts"
+    assert payload["mistral_client_constructed"] is False
 
 
 def test_cli_paid_path_makes_one_call_and_exports_valid_candidates(

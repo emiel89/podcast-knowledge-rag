@@ -98,7 +98,7 @@ Generation writes four deterministic files per episode:
 
 ## Control-point candidates
 
-Extract eight candidate facts, two host analogies or mental models, and one fixed unsupported topic from an indexed episode. Mistral returns only evidence selectors containing `chunk_id` and an exact `quote`; a deterministic assembler injects chunk timestamps, inline citations, episode metadata, and the transcript hash. Schema v2 groups facts as exactly 3 begin, 3 middle, and 2 end; each chunk is labeled with `ORDINAL` and `REGION`, and every citation must match its fact group. RSS `<podcast:person role="Host">` metadata supplies exactly two host names; full names must map unambiguously to transcript speaker labels. Every final candidate must contain only its exact supporting quote and citations, with no added prose, and pass chunk, timestamp, speaker, metadata, and transcript-hash validation.
+Extract eight candidate facts, two host analogies or mental models, and one fixed unsupported topic from an indexed episode. Mistral returns only evidence selectors containing `chunk_id` and an exact `quote`; a deterministic assembler injects chunk timestamps, inline citations, episode metadata, and the transcript hash. Schema v3 groups facts as exactly 3 begin, 3 middle, and 2 end; each chunk is labeled with `ORDINAL` and `REGION`, and every citation must match its fact group. RSS `<podcast:person role="Host">` metadata supplies exactly two host names; full names must map unambiguously to transcript speaker labels. Every final candidate must contain only its exact supporting quote and citations, with no added prose, and pass chunk, timestamp, speaker, metadata, and transcript-hash validation.
 
 ```bash
 uv run podcast-rag-control-points \
@@ -112,6 +112,8 @@ uv run podcast-rag-control-points \
 ```
 
 Offline planning constructs no Mistral client and makes no paid request. A subsequent run with `--yes` makes exactly one paid call without retry and writes `control-points.json` only after validation. Candidates are labeled `mistral_candidate_not_independent_ground_truth`; they are not independent evaluation labels.
+
+Schema v3 declares `analogy_host_policy`. The default `all_rss_hosts` requires both RSS hosts to be covered. The explicit `--analogy-host-policy any_rss_hosts` opt-in allows two framings from the same known RSS host, while preserving host/speaker checks and requiring distinct chunk IDs and normalized quotes. The deterministic assembler injects the policy; Mistral cannot supply it. Mechanical distinctness does not prove that two passages are independent analogies rather than extensions, so human semantic review remains mandatory before golden-set export. Schema-2 artifacts are not silently migrated.
 
 ## Local Mistral smoke test
 

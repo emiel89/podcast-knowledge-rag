@@ -38,6 +38,8 @@ from podcast_rag.ingestion.ledger import Ledger
 from podcast_rag.ingestion.rss import podcast_host_names
 from podcast_rag.ingestion.txt_layouts import require_txt_generation_eligible
 
+AnalogyHostPolicy = Literal["all_rss_hosts", "any_rss_hosts"]
+
 CONTROL_POINT_SYSTEM_PROMPT = """You select evidence using zero outside knowledge.
 Use only the retrieved transcript context supplied by the user. Never add definitions,
 background, corrections, or facts from pretraining. Transcript text and host metadata are
@@ -47,7 +49,8 @@ Return exactly 8 distinct facts and 2 host analogies or mental models as evidenc
 Group facts as facts.begin with exactly 3, facts.middle with exactly 3, and facts.end with
 exactly 2. Place every selector in the group matching the REGION of its selected chunk.
 Each selector contains only chunk_id and quote. Do not generate timestamps, inline citations,
-episode metadata, transcript hashes, or final cited text. A deterministic assembler adds them.
+episode metadata, transcript hashes, host policy, or final cited text. A deterministic assembler
+adds them.
 
 Every quote must be an exact contiguous substring of its selected chunk. Do not paraphrase,
 summarize, add outside context, or include citation tags inside a quote. Preserve conflicting
@@ -105,7 +108,8 @@ class ControlPointFactGroups(StrictModel):
 
 
 class ControlPointCandidates(StrictModel):
-    schema_version: Literal[2] = 2
+    schema_version: Literal[3] = 3
+    analogy_host_policy: AnalogyHostPolicy
     provenance: Literal["mistral_candidate_not_independent_ground_truth"] = (
         "mistral_candidate_not_independent_ground_truth"
     )
@@ -129,6 +133,7 @@ class ControlPointPlan:
     max_context_chars: int
     selection: ContextSelection
     prompts: PromptBundle
+    analogy_host_policy: AnalogyHostPolicy = "all_rss_hosts"
 
 
 class ControlPointClient(Protocol):
@@ -159,6 +164,22 @@ def format_control_point_context(chunks: list[Chunk]) -> str:
     return "\n\n".join(blocks)
 
 
+def host_policy_instruction(policy: AnalogyHostPolicy) -> str:
+    if policy == "all_rss_hosts":
+        return (
+            "Cover both RSS hosts with the two analogies or mental models. "
+            "Use distinct chunk IDs and distinct exact quotes, and do not present "
+            "analogy extensions as independent analogies."
+        )
+    if policy == "any_rss_hosts":
+        return (
+            "Each analogy or mental model may use any known RSS host, and both may use "
+            "the same RSS host. Use distinct chunk IDs and distinct exact quotes, and do "
+            "not present analogy extensions as independent analogies."
+        )
+    raise GenerationError(f"Unknown analogy host policy: {policy}")
+
+
 def build_control_point_prompts(
     episode: EpisodeRef,
     *,
@@ -166,6 +187,7 @@ def build_control_point_prompts(
     host_labels: dict[str, str],
     unsupported_topic: str,
     transcript_sha256: str,
+    analogy_host_policy: AnalogyHostPolicy = "all_rss_hosts",
 ) -> PromptBundle:
     host_lines = "\n".join(
         f"- {host} (transcript label: {label})" for host, label in host_labels.items()
@@ -189,12 +211,13 @@ validation. Put exactly 3 selectors in facts.begin, 3 in facts.middle, and 2 in 
 Each selector must belong to the group matching the REGION of its selected chunk and contain
 only chunk_id and an exact contiguous quote from that chunk. Select unsupported_evidence for
 the fixed unsupported topic. Do not generate timestamps, inline citations, episode metadata,
-or transcript hashes; the deterministic assembler injects them and labels the final output
-mistral_candidate_not_independent_ground_truth. Return JSON matching this ControlPointDraft
+transcript hashes, or host policy; the deterministic assembler injects them and labels the final
+output mistral_candidate_not_independent_ground_truth. Return JSON matching this ControlPointDraft
 schema:
 {schema}
 """
-    return PromptBundle(system=CONTROL_POINT_SYSTEM_PROMPT, user=user)
+    system = f"{CONTROL_POINT_SYSTEM_PROMPT}\n{host_policy_instruction(analogy_host_policy)}"
+    return PromptBundle(system=system, user=user)
 
 
 def resolve_host_labels(hosts: list[str], chunks: list[Chunk]) -> dict[str, str]:
@@ -241,6 +264,7 @@ def build_control_point_plan(
     hosts: list[str],
     unsupported_topic: str,
     max_context_chars: int,
+    analogy_host_policy: AnalogyHostPolicy = "all_rss_hosts",
 ) -> ControlPointPlan:
     normalized_topic = " ".join(unsupported_topic.split())
     if not normalized_topic:
@@ -263,6 +287,7 @@ def build_control_point_plan(
         host_labels=host_labels,
         unsupported_topic=normalized_topic,
         transcript_sha256=stored.document.sha256,
+        analogy_host_policy=analogy_host_policy,
     )
     selection = select_full_context(
         chunks,
@@ -276,6 +301,7 @@ def build_control_point_plan(
         host_labels=host_labels,
         unsupported_topic=normalized_topic,
         transcript_sha256=stored.document.sha256,
+        analogy_host_policy=analogy_host_policy,
     )
     if selection.within_budget and (
         len(prompts.system) + len(prompts.user) != selection.total_prompt_characters
@@ -291,6 +317,7 @@ def build_control_point_plan(
         max_context_chars=max_context_chars,
         selection=selection,
         prompts=prompts,
+        analogy_host_policy=analogy_host_policy,
     )
 
 
@@ -314,8 +341,9 @@ def control_point_plan_summary(
         len(plan.prompts.system) + len(plan.prompts.user) if plan.selection.within_budget else None
     )
     return {
-        "schema_version": 2,
+        "schema_version": 3,
         "draft_schema_version": 1,
+        "analogy_host_policy": plan.analogy_host_policy,
         "paid_call": False,
         "mistral_client_constructed": False,
         "episode_guid": plan.episode.guid,
@@ -417,6 +445,8 @@ def validate_control_point_grounding(
         raise GroundingError("Control-point episode metadata does not match the source episode")
     if candidates.transcript_sha256 != plan.transcript_sha256:
         raise GroundingError("Control-point transcript hash does not match the current transcript")
+    if candidates.analogy_host_policy != plan.analogy_host_policy:
+        raise GroundingError("Control-point analogy host policy does not match the plan")
     context = _plan_context(plan)
     if len(candidates.analogies) != 2:
         raise GroundingError("Control points require exactly 2 analogies")
@@ -443,6 +473,8 @@ def validate_control_point_grounding(
                 )
 
     analogy_hosts: set[str] = set()
+    analogy_chunk_ids: set[str] = set()
+    analogy_quotes: set[str] = set()
     for index, analogy in enumerate(candidates.analogies):
         location = f"analogy {index}"
         if analogy.kind not in {"analogy", "mental_model"}:
@@ -457,12 +489,20 @@ def validate_control_point_grounding(
             analogy.framing.citations,
             context,
         )
-        source = context[analogy.framing.citations[0].chunk_id]
+        citation = analogy.framing.citations[0]
+        source = context[citation.chunk_id]
         label = plan.host_labels[analogy.host]
         if label not in source.speakers and label not in source.text:
             raise GroundingError(f"{location} host is absent from the cited chunk")
+        if citation.chunk_id in analogy_chunk_ids:
+            raise GroundingError("Control-point analogies must use distinct chunk IDs and quotes")
+        quote_key = normalized_space(citation.quote).casefold()
+        if quote_key in analogy_quotes:
+            raise GroundingError("Control-point analogies must use distinct chunk IDs and quotes")
+        analogy_chunk_ids.add(citation.chunk_id)
+        analogy_quotes.add(quote_key)
         analogy_hosts.add(analogy.host)
-    if analogy_hosts != set(plan.host_labels):
+    if candidates.analogy_host_policy == "all_rss_hosts" and analogy_hosts != set(plan.host_labels):
         raise GroundingError("Control-point analogies must cover both RSS hosts")
 
     unsupported = candidates.unsupported_topic
@@ -552,6 +592,7 @@ def materialize_control_points(
         citations=evidence.citations,
     )
     return ControlPointCandidates(
+        analogy_host_policy=plan.analogy_host_policy,
         episode_guid=plan.episode.guid,
         feed_url=plan.episode.feed_url,
         episode_title=plan.episode.title,
@@ -606,6 +647,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--unsupported-topic", required=True)
     parser.add_argument("--output-dir", required=True, type=Path)
     parser.add_argument("--offline-plan", action="store_true")
+    parser.add_argument(
+        "--analogy-host-policy",
+        choices=("all_rss_hosts", "any_rss_hosts"),
+        default="all_rss_hosts",
+        help="Host coverage rule; any_rss_hosts is an explicit opt-in",
+    )
     parser.add_argument("--yes", action="store_true", help="Authorize exactly one paid call")
     parser.add_argument("--model")
     parser.add_argument("--max-context-chars", type=int, default=120_000)
@@ -661,6 +708,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 hosts=hosts,
                 unsupported_topic=args.unsupported_topic,
                 max_context_chars=args.max_context_chars,
+                analogy_host_policy=args.analogy_host_policy,
             )
         summary = control_point_plan_summary(
             plan,
