@@ -14,6 +14,8 @@ def test_parse_rss_extracts_episode_metadata_and_transcript_sources() -> None:
     assert [episode.guid for episode in episodes] == ["episode-1", "episode-2", "episode-3"]
     first = episodes[0]
     assert first.title == "Episode One"
+    assert str(first.link) == "https://example.com/episodes/1"
+    assert first.guid_source == "guid"
     assert first.published_at is not None
     assert first.published_at.tzinfo is not None
     assert first.transcript is not None

@@ -5,6 +5,7 @@ from typing import cast
 
 COMMAND_MODULES = {
     "ingestion": "podcast_rag.ingestion",
+    "discovery": "podcast_rag.ingestion.discovery",
     "indexing": "podcast_rag.indexing",
     "retrieval": "podcast_rag.retrieval",
     "generation": "podcast_rag.generation",

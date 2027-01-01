@@ -154,12 +154,14 @@ def parse_rss(data: bytes, *, feed_url: str) -> list[EpisodeRef]:
     for item in channel:
         if local_name(item.tag) != "item":
             continue
-        link = child_text(item, "link")
-        guid = child_text(item, "guid") or link
+        raw_link = child_text(item, "link")
+        episode_link = urljoin(feed_url, raw_link) if raw_link else None
+        raw_guid = child_text(item, "guid")
+        guid = raw_guid or episode_link
         if guid is None:
             continue
         title = child_text(item, "title") or guid
-        base_url = link or feed_url
+        base_url = episode_link or feed_url
         transcript = podcast_transcript(item, base_url)
         if transcript is None:
             for element in item:
@@ -174,6 +176,8 @@ def parse_rss(data: bytes, *, feed_url: str) -> list[EpisodeRef]:
                         "guid": guid,
                         "feed_url": feed_url,
                         "title": title,
+                        "link": episode_link,
+                        "guid_source": "guid" if raw_guid else "link",
                         "published_at": published_datetime(child_text(item, "pubDate")),
                         "transcript": transcript,
                     }

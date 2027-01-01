@@ -9,7 +9,7 @@ def test_cli_help_lists_independent_stages(capsys: pytest.CaptureFixture[str]) -
 
     assert exit_info.value.code == 0
     output = capsys.readouterr().out
-    for stage in ("ingestion", "indexing", "retrieval", "generation", "verification"):
+    for stage in ("ingestion", "discovery", "indexing", "retrieval", "generation", "verification"):
         assert stage in output
 
 

@@ -131,8 +131,66 @@ class EpisodeRef(StrictModel):
     guid: str = Field(min_length=1)
     feed_url: HttpUrl
     title: str = Field(min_length=1)
+    link: HttpUrl | None = None
+    guid_source: Literal["guid", "link"] = "guid"
     published_at: datetime | None = None
     transcript: TranscriptRef | None = None
+
+
+DiscoveryStatus = Literal["found", "blocked", "unreachable", "incomplete"]
+DiscoverySourceKind = Literal["rss", "show_notes", "html", "uploaded_text"]
+DiscoveryIdentityStatus = Literal["complete", "incomplete"]
+
+
+class DiscoveryReport(StrictModel):
+    schema_version: Literal[1] = 1
+    feed_url: HttpUrl
+    episode_guid: str | None = None
+    title: str | None = None
+    source_url: HttpUrl | None = None
+    source_kind: DiscoverySourceKind | None = None
+    transcript_ref: TranscriptRef | None = None
+    status: DiscoveryStatus
+    identity_status: DiscoveryIdentityStatus
+    metadata_status: Literal["complete", "incomplete"]
+    completeness_status: Literal["verified", "unverified"]
+    timing_status: Literal["exact", "derived", "partial", "unavailable"]
+    speaker_status: Literal["labelled", "unlabelled"]
+    content_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    indexing_eligible: bool = False
+    generation_eligible: bool = False
+    errors: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_eligibility(self) -> Self:
+        complete_identity = self.identity_status == "complete" and self.episode_guid is not None
+        complete_metadata = complete_identity and self.metadata_status == "complete"
+        has_content = self.content_sha256 is not None
+        if self.indexing_eligible and (
+            self.status != "found"
+            or not complete_metadata
+            or not has_content
+            or self.errors
+            or self.source_kind not in {"rss", "show_notes"}
+            or self.timing_status not in {"exact", "derived"}
+        ):
+            raise ValueError("indexing_eligible requires complete RSS-backed discovery evidence")
+        if self.generation_eligible and (
+            not self.indexing_eligible
+            or self.completeness_status != "verified"
+            or self.timing_status != "exact"
+            or self.speaker_status != "labelled"
+        ):
+            raise ValueError("generation_eligible requires complete strict discovery evidence")
+        return self
+
+
+class DiscoveryReportBatch(StrictModel):
+    schema_version: Literal[1] = 1
+    mode: Literal["offline"] = "offline"
+    feeds: int = Field(ge=0)
+    reports: list[DiscoveryReport] = Field(default_factory=list)
+    errors: list[str] = Field(default_factory=list)
 
 
 TxtTiming = Literal["source", "derived", "unavailable"]
@@ -223,6 +281,73 @@ class TxtParseResult(StrictModel):
         speaker_count = sum(bool(segment.speaker) for segment in self.segments)
         if self.report.speaker_labelled_segment_count != speaker_count:
             raise ValueError("TXT report speaker count does not match segments")
+        return self
+
+
+class HtmlTranscriptSegment(StrictModel):
+    chunk_index: int = Field(ge=0)
+    start_ms: int | None = Field(default=None, ge=0)
+    end_ms: int | None = Field(default=None, ge=0)
+    speaker: str | None = None
+    text: str = Field(min_length=1)
+    source_timestamp: str | None = None
+    timing: TxtTiming
+
+    @model_validator(mode="after")
+    def validate_timing(self) -> Self:
+        if self.timing == "unavailable":
+            if self.start_ms is not None or self.end_ms is not None:
+                raise ValueError("unavailable HTML timing must not have timestamps")
+        elif self.timing == "source":
+            if self.start_ms is None or self.end_ms is None or self.source_timestamp is None:
+                raise ValueError("source HTML timing requires timestamps")
+        elif self.start_ms is None:
+            raise ValueError("derived HTML timing requires a start")
+        if self.start_ms is not None and self.end_ms is not None and self.end_ms < self.start_ms:
+            raise ValueError("HTML end_ms must be greater than or equal to start_ms")
+        return self
+
+
+class HtmlParseReport(StrictModel):
+    schema_version: Literal[1] = 1
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    byte_count: int = Field(ge=1)
+    segment_count: int = Field(ge=1)
+    timed_segment_count: int = Field(ge=0)
+    speaker_labelled_segment_count: int = Field(ge=0)
+    timing_status: TxtTimingStatus
+    speaker_status: TxtSpeakerStatus
+    monotonic: bool
+    content_preserved: bool
+    errors: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_report(self) -> Self:
+        if self.timed_segment_count > self.segment_count:
+            raise ValueError("timed segment count exceeds segment count")
+        if self.speaker_labelled_segment_count > self.segment_count:
+            raise ValueError("speaker-labelled segment count exceeds segment count")
+        return self
+
+
+class HtmlTranscriptResult(StrictModel):
+    report: HtmlParseReport
+    segments: list[HtmlTranscriptSegment] = Field(min_length=1)
+    title: str | None = None
+    canonical_url: HttpUrl | None = None
+    episode_guid: str | None = None
+    duration_ms: int | None = Field(default=None, ge=1)
+
+    @model_validator(mode="after")
+    def validate_result(self) -> Self:
+        if self.report.segment_count != len(self.segments):
+            raise ValueError("HTML report segment count does not match segments")
+        timed_count = sum(segment.start_ms is not None for segment in self.segments)
+        if self.report.timed_segment_count != timed_count:
+            raise ValueError("HTML report timed count does not match segments")
+        speaker_count = sum(bool(segment.speaker) for segment in self.segments)
+        if self.report.speaker_labelled_segment_count != speaker_count:
+            raise ValueError("HTML report speaker count does not match segments")
         return self
 
 

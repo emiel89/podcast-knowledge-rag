@@ -23,6 +23,7 @@ dev = [
 
 [project.scripts]
 podcast-rag = "podcast_rag.cli:main"
+podcast-rag-discovery = "podcast_rag.ingestion.discovery:main"
 podcast-rag-evaluate = "podcast_rag.evaluation:main"
 podcast-rag-mistral-smoke = "podcast_rag.smoke:main"
 podcast-rag-control-points = "podcast_rag.generation.control_points:main"

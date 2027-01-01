@@ -33,6 +33,22 @@ uv run podcast-rag ingestion --opml feeds.opml --db podcast_rag.sqlite3
 uv run podcast-rag indexing --db podcast_rag.sqlite3
 ```
 
+### Offline discovery and HTML evidence (Phase 1)
+
+Use the separate discovery command when direct feed access is unavailable. It reads only local files, constructs no HTTP or Mistral client, and writes a strict JSON report for every OPML feed (and for each discovered RSS episode):
+
+```bash
+uv run podcast-rag discovery \
+  --opml feeds.opml \
+  --evidence 'https://example.com/feed.xml=/tmp/feed.xml' \
+  --evidence 'https://example.com/transcript.txt=/tmp/transcript.txt' \
+  --output /tmp/discovery-report.json
+```
+
+`--evidence URL=FILE` is repeatable. Map an OPML feed URL to its downloaded RSS file, or to a saved HTML page when no RSS evidence is available; map episode and transcript URLs to their corresponding local files. URL query strings are supported, and no CSS, JavaScript, image, or other asset directory is needed. Missing evidence is reported as `unreachable` or `incomplete`; malformed, truncated, or wrong-type evidence is `blocked`. Each file is capped at 5 MB by default, with at most 128 mappings and 50 MB total evidence per run. The command returns 0 only when all reports are `found`, 1 for blocked/incomplete/unreachable reports or unmatched evidence, and 2 for command or file-input errors.
+
+The HTML reader supports explicit `transcription-N` rows with timestamp spans and `data-chunk-index` text spans. Optional `data-speaker` labels, canonical/title/duration metadata, and explicit episode-GUID metadata are retained. It does not infer speakers from dialogue colons or turn a canonical URL into an RSS GUID. Ends are derived only from the next row or an explicit duration; duplicate timestamps are preserved and flagged. HTML evidence is currently **report-only**: it is not converted into an RSS `TranscriptRef`, written to the ledger, indexed, or marked generation-eligible. Offline reports also leave completeness `unverified` unless a future evidence contract proves it.
+
 TXT ingestion accepts plain paragraphs and timed Transistor blocks such as `[Speaker] (M:SS - M:SS)`, including `H:MM:SS` ranges and untimed continuation paragraphs. Malformed timed input fails loudly.
 
 Inspect ranked context before generation:
@@ -66,6 +82,7 @@ Every stage also runs independently:
 
 ```bash
 uv run python -m podcast_rag.ingestion --help
+uv run python -m podcast_rag.ingestion.discovery --help
 uv run python -m podcast_rag.indexing --help
 uv run python -m podcast_rag.retrieval --help
 uv run python -m podcast_rag.generation --help
@@ -247,11 +264,11 @@ uvx --from pip-audit==2.10.1 pip-audit --requirement /tmp/podcast-rag-requiremen
 
 `.github/workflows/ci.yml` runs on every push and on pull requests targeting `main`. It uses read-only repository permissions, commit-SHA-pinned actions, setup-uv checksum verification, and locked dependencies. The workflow runs `pytest`, Ruff lint and formatting, strict mypy, and the package build. No Mistral credentials are required; tests use fake transports and loopback-only servers.
 
-Tests cover OPML/RSS/transcript parsing, malformed and active XML, HTTP failures and redirects, mandatory Mistral configuration and endpoint restrictions, idempotency, transcript-version replacement, chunking, hybrid retrieval, full-context budgets and overflow preflight, offline context and generated-guide evaluation reports, recall composition and expected abstentions, map-reduce planning and deterministic merging, union citation validation, read-only behavior, schema violations, fabricated citations, prompt injection, exports, and a complete loopback pipeline.
+Tests cover OPML/RSS/transcript parsing, offline discovery reports and HTML evidence extraction, malformed and active XML/HTML, truncation and wrong-type evidence, HTTP failures and redirects, mandatory Mistral configuration and endpoint restrictions, idempotency, transcript-version replacement, chunking, hybrid retrieval, full-context budgets and overflow preflight, offline context and generated-guide evaluation reports, recall composition and expected abstentions, map-reduce planning and deterministic merging, union citation validation, read-only behavior, schema violations, fabricated citations, prompt injection, exports, and a complete loopback pipeline.
 
 ## Current limits
 
-- Only existing SRT, VTT, JSON, and TXT transcripts are ingested; audio transcription is intentionally out of scope.
+- Only existing SRT, VTT, JSON, and TXT transcripts are ingested into the ledger; Phase 1 HTML evidence is report-only. Audio transcription is intentionally out of scope.
 - The default local hashing vectors are deterministic lexical features, not semantic neural embeddings. The `Embedder` protocol allows a replacement without changing storage or retrieval interfaces.
 - Topic retrieval is bounded by `top_k`. Full-context mode includes every current chunk only when the complete prompt fits `PODCAST_RAG_MAX_CONTEXT_CHARS`; otherwise it fails before client construction.
 - Offline map-reduce planning and deterministic merging are available. Paid batch orchestration and LLM-based reduce are not implemented; over-budget generation still stops unless a separate run is explicitly approved. Unsupported context must produce abstentions rather than outside knowledge or silent truncation.
