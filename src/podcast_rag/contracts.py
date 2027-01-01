@@ -407,6 +407,20 @@ class SourceLimitedChunk(StrictModel):
         return self
 
 
+class SourceLimitedRetrievalQuery(StrictModel):
+    local_episode_key: str = Field(pattern=SOURCE_LIMITED_LOCAL_KEY_PATTERN)
+    source_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    query: str = Field(min_length=1)
+    top_k: int = Field(default=8, ge=1, le=50)
+
+
+class SourceLimitedRetrievedChunk(StrictModel):
+    chunk: SourceLimitedChunk
+    vector_score: float = Field(ge=0, le=1)
+    bm25_score: float = Field(ge=0, le=1)
+    hybrid_score: float = Field(ge=0, le=1)
+
+
 class HtmlTranscriptSegment(StrictModel):
     chunk_index: int = Field(ge=0)
     start_ms: int | None = Field(default=None, ge=0)

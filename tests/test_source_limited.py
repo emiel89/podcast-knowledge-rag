@@ -1,19 +1,29 @@
 import hashlib
+import sqlite3
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from podcast_rag.contracts import (
     EpisodeRef,
+    RetrievalQuery,
     SourceLimitedChunk,
+    SourceLimitedDocument,
+    SourceLimitedRetrievalQuery,
     SourceLimitedSegment,
     TranscriptRef,
 )
 from podcast_rag.errors import InputFormatError
+from podcast_rag.indexing.embeddings import HashingEmbedder
+from podcast_rag.indexing.source_limited_store import SourceLimitedStore
+from podcast_rag.indexing.store import IndexStore
+from podcast_rag.ingestion.ledger import Ledger
 from podcast_rag.ingestion.source_limited import (
     chunk_source_limited,
     parse_source_limited_txt,
 )
+from podcast_rag.retrieval.source_limited import SourceLimitedHybridRetriever
 
 
 def parse_content(content: str | bytes, **overrides: Any):
@@ -233,3 +243,298 @@ def test_chunking_rejects_invalid_window_and_is_idempotent() -> None:
         chunk.model_dump_json() for chunk in second
     ]
     assert [chunk.ordinal for chunk in first] == list(range(len(first)))
+
+
+def replace_store_document(
+    store: SourceLimitedStore,
+    document: SourceLimitedDocument,
+    embedder: HashingEmbedder,
+    *,
+    max_chars: int = 100,
+) -> list[SourceLimitedChunk]:
+    chunks = chunk_source_limited(document, max_chars=max_chars, overlap=0)
+    store.replace_document(
+        document,
+        chunks,
+        embedder,
+        max_chars=max_chars,
+        overlap=0,
+    )
+    return chunks
+
+
+def test_source_limited_store_preserves_null_timing_and_is_idempotent(
+    tmp_path: Path,
+) -> None:
+    document = parse_content(
+        "First untimed retrieval evidence.\nSecond untimed cooking evidence.\n",
+        local_episode_key="plain-episode",
+    )
+    embedder = HashingEmbedder(dimensions=32)
+    with Ledger(tmp_path / "ledger.sqlite3") as ledger:
+        store = SourceLimitedStore(ledger.connection, dimensions=32)
+        chunks = replace_store_document(store, document, embedder, max_chars=60)
+        replace_store_document(store, document, embedder, max_chars=60)
+
+        assert (
+            store.current_document(document.local_episode_key, document.content_sha256) == document
+        )
+        stored = store.current_chunks(document.local_episode_key, document.content_sha256)
+        assert [item.chunk for item in stored] == chunks
+        assert all(item.chunk.start_ms is None for item in stored)
+        assert all(item.chunk.end_ms is None for item in stored)
+        counts = {
+            "documents": ledger.connection.execute(
+                "SELECT COUNT(*) FROM source_limited_documents"
+            ).fetchone()[0],
+            "chunks": ledger.connection.execute(
+                "SELECT COUNT(*) FROM source_limited_chunks"
+            ).fetchone()[0],
+            "fts": ledger.connection.execute(
+                "SELECT COUNT(*) FROM source_limited_chunks_fts"
+            ).fetchone()[0],
+        }
+        assert counts == {
+            "documents": 1,
+            "chunks": len(chunks),
+            "fts": len(chunks),
+        }
+
+
+def test_source_limited_store_preserves_partial_timing(tmp_path: Path) -> None:
+    document = parse_content(
+        "[00:03] First timed line\n[00:10] Final line without an end\n",
+        local_episode_key="partial-time",
+    )
+    embedder = HashingEmbedder(dimensions=16)
+    with Ledger(tmp_path / "ledger.sqlite3") as ledger:
+        store = SourceLimitedStore(ledger.connection, dimensions=16)
+        chunks = replace_store_document(store, document, embedder, max_chars=200)
+
+        assert document.timing_status == "partial"
+        assert len(chunks) == 1
+        assert chunks[0].start_ms == 3_000
+        assert chunks[0].end_ms is None
+        stored = store.current_chunks(document.local_episode_key, document.content_sha256)
+        assert stored[0].chunk.start_ms == 3_000
+        assert stored[0].chunk.end_ms is None
+        assert stored[0].chunk.timing_status == "partial"
+
+
+def test_source_limited_retrieval_is_deterministic_and_isolated(tmp_path: Path) -> None:
+    first = parse_content(
+        "Retrieval augmented generation grounds answers in transcript evidence.\n"
+        "Cooking pasta is an unrelated example.\n",
+        local_episode_key="episode-one",
+    )
+    second = parse_content(
+        "Quantum indexing belongs to another local episode.\n",
+        local_episode_key="episode-two",
+    )
+    embedder = HashingEmbedder(dimensions=32)
+    with Ledger(tmp_path / "ledger.sqlite3") as ledger:
+        store = SourceLimitedStore(ledger.connection, dimensions=32)
+        replace_store_document(store, first, embedder)
+        replace_store_document(store, second, embedder)
+        retriever = SourceLimitedHybridRetriever(store, embedder, vector_weight=0.5)
+        query = SourceLimitedRetrievalQuery(
+            local_episode_key=first.local_episode_key,
+            source_sha256=first.content_sha256,
+            query="retrieval grounds transcript evidence",
+            top_k=2,
+        )
+
+        results = retriever.retrieve(query)
+        repeated = retriever.retrieve(query)
+
+        assert results
+        assert "Retrieval" in results[0].chunk.text
+        assert all(item.chunk.local_episode_key == first.local_episode_key for item in results)
+        assert all(item.chunk.source_sha256 == first.content_sha256 for item in results)
+        assert all(0 <= item.hybrid_score <= 1 for item in results)
+        assert [item.model_dump_json() for item in results] == [
+            item.model_dump_json() for item in repeated
+        ]
+        assert all(item.chunk.start_ms is None for item in results)
+
+
+def test_source_limited_retrieval_excludes_stale_hashes(tmp_path: Path) -> None:
+    original = parse_content(
+        "Original cooking evidence.",
+        local_episode_key="versioned-episode",
+    )
+    updated = parse_content(
+        "Updated quantum indexing evidence.",
+        local_episode_key="versioned-episode",
+    )
+    embedder = HashingEmbedder(dimensions=32)
+    with Ledger(tmp_path / "ledger.sqlite3") as ledger:
+        store = SourceLimitedStore(ledger.connection, dimensions=32)
+        replace_store_document(store, original, embedder)
+        retriever = SourceLimitedHybridRetriever(store, embedder)
+        old_query = SourceLimitedRetrievalQuery(
+            local_episode_key=original.local_episode_key,
+            source_sha256=original.content_sha256,
+            query="cooking",
+        )
+        assert retriever.retrieve(old_query)
+
+        replace_store_document(store, updated, embedder)
+
+        assert retriever.retrieve(old_query) == []
+        assert store.current_chunks(original.local_episode_key, original.content_sha256) == []
+        assert store.current_document(original.local_episode_key, original.content_sha256) is None
+        new_query = SourceLimitedRetrievalQuery(
+            local_episode_key=updated.local_episode_key,
+            source_sha256=updated.content_sha256,
+            query="quantum",
+        )
+        results = retriever.retrieve(new_query)
+        assert len(results) == 1
+        assert "Updated quantum" in results[0].chunk.text
+
+
+def test_source_limited_store_rejects_stale_or_tampered_chunks_without_replacement(
+    tmp_path: Path,
+) -> None:
+    original = parse_content("Original evidence.", local_episode_key="atomic-episode")
+    updated = parse_content("Updated evidence.", local_episode_key="atomic-episode")
+    embedder = HashingEmbedder(dimensions=16)
+    with Ledger(tmp_path / "ledger.sqlite3") as ledger:
+        store = SourceLimitedStore(ledger.connection, dimensions=16)
+        original_chunks = replace_store_document(store, original, embedder)
+
+        with pytest.raises(ValueError, match="hash"):
+            store.replace_document(updated, original_chunks, embedder, max_chars=100, overlap=0)
+        assert (
+            store.current_document(original.local_episode_key, original.content_sha256) == original
+        )
+
+        updated_chunks = chunk_source_limited(updated, max_chars=100, overlap=0)
+        tampered = updated_chunks[0].model_copy(update={"text": "Tampered evidence"})
+        with pytest.raises(ValueError, match="deterministic"):
+            store.replace_document(updated, [tampered], embedder, max_chars=100, overlap=0)
+        assert (
+            store.current_document(original.local_episode_key, original.content_sha256) == original
+        )
+        assert store.current_document(updated.local_episode_key, updated.content_sha256) is None
+
+
+def test_source_limited_invalid_embedding_preserves_previous_version(tmp_path: Path) -> None:
+    original = parse_content("Original valid evidence.", local_episode_key="vector-atomic")
+    updated = parse_content("Updated invalid evidence.", local_episode_key="vector-atomic")
+    embedder = HashingEmbedder(dimensions=16)
+    with Ledger(tmp_path / "ledger.sqlite3") as ledger:
+        store = SourceLimitedStore(ledger.connection, dimensions=16)
+        replace_store_document(store, original, embedder)
+        updated_chunks = chunk_source_limited(updated, max_chars=100, overlap=0)
+
+        def invalid_embed(texts: list[str]) -> list[list[float]]:
+            return [[float("nan")] * 16 for _ in texts]
+
+        embedder.embed = invalid_embed
+        with pytest.raises(ValueError, match="invalid vector"):
+            store.replace_document(updated, updated_chunks, embedder, max_chars=100, overlap=0)
+
+        assert (
+            store.current_document(original.local_episode_key, original.content_sha256) == original
+        )
+        assert store.current_document(updated.local_episode_key, updated.content_sha256) is None
+
+
+def test_source_limited_store_does_not_modify_strict_tables(tmp_path: Path) -> None:
+    document = parse_content("Additive evidence.", local_episode_key="additive-episode")
+    embedder = HashingEmbedder(dimensions=16)
+    with Ledger(tmp_path / "ledger.sqlite3") as ledger:
+        IndexStore(ledger.connection, dimensions=16)
+        before = ledger.connection.execute(
+            """
+            SELECT name, sql FROM sqlite_master
+            WHERE name IN ('episodes', 'transcripts', 'chunks', 'chunks_fts')
+            ORDER BY name
+            """
+        ).fetchall()
+        store = SourceLimitedStore(ledger.connection, dimensions=16)
+        replace_store_document(store, document, embedder)
+        after = ledger.connection.execute(
+            """
+            SELECT name, sql FROM sqlite_master
+            WHERE name IN ('episodes', 'transcripts', 'chunks', 'chunks_fts')
+            ORDER BY name
+            """
+        ).fetchall()
+
+        assert [tuple(row) for row in after] == [tuple(row) for row in before]
+        assert ledger.connection.execute("SELECT COUNT(*) FROM episodes").fetchone()[0] == 0
+        assert ledger.connection.execute("SELECT COUNT(*) FROM chunks").fetchone()[0] == 0
+
+
+def test_source_limited_metadata_excludes_embeddings_and_fts_is_sanitized(
+    tmp_path: Path,
+) -> None:
+    document = parse_content(
+        "Retrieval evidence with punctuation.",
+        local_episode_key="metadata-episode",
+    )
+    embedder = HashingEmbedder(dimensions=16)
+    with Ledger(tmp_path / "ledger.sqlite3") as ledger:
+        store = SourceLimitedStore(ledger.connection, dimensions=16)
+        chunks = replace_store_document(store, document, embedder)
+        statements: list[str] = []
+        ledger.connection.set_trace_callback(statements.append)
+        metadata = store.current_chunk_metadata(
+            document.local_episode_key,
+            document.content_sha256,
+        )
+        ledger.connection.set_trace_callback(None)
+        retriever = SourceLimitedHybridRetriever(store, embedder)
+        results = retriever.retrieve(
+            SourceLimitedRetrievalQuery(
+                local_episode_key=document.local_episode_key,
+                source_sha256=document.content_sha256,
+                query='retrieval OR "evidence" ???',
+            )
+        )
+
+        assert metadata == chunks
+        selects = [statement for statement in statements if statement.lstrip().startswith("SELECT")]
+        assert selects
+        assert all("embedding_json" not in statement for statement in selects)
+        assert results
+
+
+def test_source_limited_readonly_store_retrieves_but_rejects_writes(tmp_path: Path) -> None:
+    document = parse_content("Readonly evidence.", local_episode_key="readonly-episode")
+    embedder = HashingEmbedder(dimensions=16)
+    database = tmp_path / "ledger.sqlite3"
+    with Ledger(database) as ledger:
+        store = SourceLimitedStore(ledger.connection, dimensions=16)
+        chunks = replace_store_document(store, document, embedder)
+
+    with Ledger(database, readonly=True) as ledger:
+        store = SourceLimitedStore(ledger.connection, dimensions=16, initialize=False)
+        retriever = SourceLimitedHybridRetriever(store, embedder)
+        results = retriever.retrieve(
+            SourceLimitedRetrievalQuery(
+                local_episode_key=document.local_episode_key,
+                source_sha256=document.content_sha256,
+                query="readonly",
+            )
+        )
+        assert results
+        with pytest.raises(sqlite3.OperationalError, match="readonly"):
+            store.replace_document(document, chunks, embedder, max_chars=100, overlap=0)
+
+
+def test_source_limited_query_rejects_strict_profile_fields() -> None:
+    with pytest.raises(ValueError):
+        SourceLimitedRetrievalQuery(
+            episode_guid="strict-episode",
+            source_sha256="0" * 64,
+            query="cross profile",
+        )
+    with pytest.raises(ValueError):
+        RetrievalQuery(
+            local_episode_key="source-limited-episode",
+            query="cross profile",
+        )
